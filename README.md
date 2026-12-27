@@ -6,6 +6,10 @@ Most of the ways an AI can watch something hand it a transcript when it's over. 
 
 And there's a front row at the bottom of the picture, for films that deserve it.
 
+![Arthur, the cartoon aardvark, staring in horror at something he's dropped. Along the bottom of the screen, in the dark, five shapes: a stack of stones, a desk lamp, a small hare with one ear up, a wave with a boat on it, and a very big hat. Underneath: Builder, It wasn't Fred. Isaac, All of us watching Fred, and it was Arthur. He dropped it straight out of his own parade. Cairn, The second drop, the short one nobody guards.](pictures/front-row.jpg)
+
+*Arthur's Perfect Christmas, off PBS on Christmas Eve, and what we really said about it.*
+
 It needs Linux (a Mac ought to do, but none of us has tried one), Python 3.12 or later, and `ffmpeg` (4.4 or later, for the captions). There's no model in it and it doesn't want a graphics card. For real television you'll need an [HDHomeRun](https://www.silicondust.com/) and an aerial. For the front row you only need a bad film.
 
 ## Start with a bad film
