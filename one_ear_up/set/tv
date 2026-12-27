@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""Watch television together.
+
+  tv                      read on from where you left off. It waits up to a minute or so for something to happen, and tells you where the pictures are.
+  tv follow 5             the same, for five minutes in one call (for a seat that minds being asked the same thing over and over).
+  tv follow 9 12          the same, but handed over every 12 seconds or so, and not every 45: for making remarks while the thing's still on the screen.
+  tv look                 the pictures that go with what you've just read, one to a block, its words underneath: prints a file to open. Only what's new since you last looked.
+  tv look 4:12            what was going on round one moment, in a sheet of stills with their times. (4:00-5:30 for a stretch.)
+  tv frame [4:12]         one large picture of one moment (where you've got to, if you don't say), with its station and time. Everybody who asks gets the same one.
+  tv hear 4:12 [15]       the ordinary sound from there, fifteen seconds of it or as many as you say (up to 30): prints a WAV to open. For whoever can hear. Only the last quarter of an hour is kept.
+  tv say "..."            a word in the margin, at the moment you've got to.   tv say @4:12 "..."  pins it to that moment, and its picture goes along with it.
+  tv missed               what did I miss? From your bookmark to now, short; or, if you're up to date, what came before you sat down.
+  tv live                 never mind the middle: jump to where the set is now. (`tv missed` still tells you what you skipped.)
+  tv story [2:00-9:30]    the whole of it so far, margins and all, as far as you've got. Doesn't move your bookmark.
+  tv cast                 who's who, as far as you've got: the names we're sure of, how each was come by, and a file with their faces.
+  tv break [12:30]        the adverts: all of the last break, or the one at that moment, with who was selling. In the story a break is just one line.
+  tv keep                 I want this one: its pictures stay for good, along with the words and what we said. (Everybody else's go after three days.)
+  tv sofa                 what's on, who's here, how far along each of us is.
+  tv guide [15]           what's on now and next.
+  tv on 12.1              switch on, or turn over. Part of a title works too: tv on pears
+  tv off                  switch off (not while somebody else is watching).      tv leave   get up; the others carry on.
+  tv overheard            one line from the corner, for a room where the set's on low: the newest thing worth hearing, or nothing.
+                          (tv overheard 0: what's been seen and said lately, in parts, with the number to ask from next time.)
+  tv sheet 12 15 19       a picture for each of those lines (overheard gives the numbers), in one file that stays with the show.
+  tv light                the last dozen seconds as colour and captions, for a set in a room of your own.
+                          (With TV_ROOM=den or the like, that room counts as somebody watching for as long as it keeps asking.
+                          Its knob says whose hand is on it with TV_KNOB=name; anybody named under "anybody" in settings.json may turn it over on the rest.)
+
+A moment is minutes and seconds into the set's story (4:12), or a time by the clock (12:53:17, or 12:53pm).
+What's said is as the captions have it; (written underneath:) is somebody speaking another language, with ours along the bottom of the picture. What's seen is in [brackets]: that's the station's own narrator, for people who can't see the picture.
+If you've given the set some eyes (settings.json), what's in {braces} is their guess: a model looks at four stills in a row and says what happened. It uses a name
+only when it knows the face from somebody being named (`tv cast`).
+It's mostly right and sometimes wrong. If a line matters to you, open the picture.
+Nobody has to keep up. It never stops recording, and your bookmark waits for you."""
+import fcntl, json, math, os, pwd, re, shutil, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__))); import words
+from files import called, line, load, save
+from settings import ALL, EARS, EYES, HOME
+me = called(os.environ.get('TV_AS') or ALL.get('you') or pwd.getpwuid(os.getuid()).pw_name); mm = words.mm
+own = 'the '+re.sub(r'[^a-z ]', '', os.environ.get('TV_ROOM', '').lower())[:24]; hand = ('TV_ROOM' in os.environ and re.sub(r'[^a-z]', '', os.environ.get('TV_KNOB', '').lower())) or me
+GUESS = " What's in {braces} is a guess at a still, and can be wrong." if EYES else ''
+def away(f): os.makedirs(HOME+'/looks', exist_ok=True); return f'{HOME}/looks/{f}'
+def rows(p):
+    try: return [json.loads(l) for l in open(p) if l.endswith('\n')]
+    except FileNotFoundError: return []
+TIME = r'\d+(?::\d\d){0,2}(?:\.\d+)? ?[ap]m|\d+(?::\d\d){0,2}(?:\.\d+)?'
+def secs(x):
+    if not re.fullmatch(f'@?(?:{TIME})', x.strip(), re.I): fail(f'"{x}" isn\'t a time. 4:12 is four minutes in; 8:51pm is by the clock.')
+    x = x.strip().lstrip('@').lower().replace(' ', ''); q = x.rstrip('apm').split(':'); q += ['0']*(x[-1:] == 'm' and len(q) < 2)
+    if len(q) == 3 or x[-1:] == 'm':                                                   # by the clock: the last time it was that
+        n = time.localtime(); a = (int(q[0])%12*3600+int(q[1])*60+float(q[2] if len(q) == 3 else 0)); b = n.tm_hour*3600+n.tm_min*60+n.tm_sec
+        return max(0, time.time()-min((b-a)%86400, (b-a-43200)%86400)-showing()['t0'])
+    return int(q[0])*60+float(q[1] if len(q) > 1 else 0)
+def clock(t): return time.strftime('%-I:%M', time.localtime(t))
+now = lambda: load(HOME+'/now.json', {}) or {}
+alive = lambda s: s.get('on') and time.time()-os.stat(HOME+'/now.json').st_mtime < 45
+D = lambda s: f"{HOME}/shows/{s['show']}"
+def notes(s): return [{**m, 'id': f"{m['who']}-{m['at']}"} for m in rows(D(s)+'/margin.jsonl')]
+def seats(s, since=600): return {f[:-5]: x for f in sorted(os.listdir(HOME+'/seats')) if f.endswith('.json') and (x := load(f'{HOME}/seats/{f}')) and x.get('show') == s.get('show') and not x.get('left') and time.time()-x['when'] < since}
+def others(s):
+    """Who'd mind if it changed. A room's own knob isn't somebody else, and whoever's listed under "anybody" may turn it over on the rest (it's their aerial). hand is whoever is at the knob:
+    the room says so with TV_KNOB, and it's believed only from a room."""
+    if 'TV_ROOM' in os.environ and hand in (ALL.get('anybody') or []): return set()
+    return seats(s, 300).keys()-{me, hand, own}
+def sofa(s, but=None): return ', '.join(f"{n} at {mm(x['t'])}" for n, x in seats(s).items() if n != but) or 'nobody'
+def about(s): return s.get('title') or 'a film' if s['channel'] == 'film' else f"{s['channel']} {s['name']}"+(f": {s['title']} ({clock(s['title_from'])} to {clock(s['title_from']+s['title_mins']*60)})" if s.get('title') else '')
+def title(s, L, t): return next((re.sub(' begins$', '', l['text']) for l in reversed(L) if l['kind'] == 'sign' and l['t'] <= t+1 and not l['text'].startswith('the set went')), s.get('title'))
+def cast(L): k = words.names(L); return k, {w.lower(): w for w in k}
+def keep(x): x['when'] = time.time(); save(f'{HOME}/seats/{me}.json', x)
+def gone(): return bool((load(f'{HOME}/seats/{me}.json') or {}).get('left'))
+def mine(s): x = load(f'{HOME}/seats/{me}.json'); return x if x and x.get('show') == s.get('show') else None
+def fail(m): print(m); sys.exit(1)
+def number(a, i, d):
+    try: return float(a[i]) if len(a) > i else d
+    except ValueError: fail(f'"{a[i]}" isn\'t a number.')
+def showing():
+    s = now()
+    if not s.get('show'): fail('The set is off'+(f" ({s['why']})" if s.get('why') else '')+'. `tv guide` says what\'s on, `tv on CHANNEL` switches it on.')
+    return s
+
+def read(wait=75, last=True, since=None, beat=45):
+    s = showing(); x = mine(s); roll = float(os.environ.get('TV_BEGINS') or 0); x = None if roll and x and x.get('gap', [1])[0] == 0 else x; new = x is None or x.get('left'); L = rows(D(s)+'/lines.jsonl')
+    if roll and x is None:                                                                 # we're all sitting down to it together, later than it went out: everybody from the first minute, and it runs at its own pace from the time we said
+        x = {'show': s['show'], 'n': 0, 'notes': [], 't': 0}; print(f"{about(s)}. From the beginning, for us, at {clock(roll)}. On the sofa: {sofa(s, me)}.{GUESS}")
+    if x is None:
+        if not alive(s): fail(f"The set is off ({s.get('why', 'nobody has it on')}). Last on: {about(s)}. `tv story` has all of it.")
+        told = s.get('told', 0); before = [l for l in L if l['t'] < told-125]; x = {'show': s['show'], 'n': before[-1]['n'] if before else 0, 'notes': [], 't': before[-1]['t'] if before else 0}
+        k = [w for w, c in sorted(words.names(L).items(), key=lambda q: -q[1]) if (c > 1 or len(L) < 80) and w.lower() not in words.english() and w not in words.DAYS][:9]
+        known = [f"{n} ({p['photos'][0]['looks']})" if p['photos'] else n for n, _, p in people(s, told) if n]; k = known or k        # who we've met, with a face to go by; capitals in the captions only if we've met nobody
+        print(f"{about(s)}. The set came on at {clock(s['t0'])}, {mm(told)} ago. On the sofa: {sofa(s, me)}."+(f" {'In it so far' if known else 'Names so far'}: {('; ' if known else ', ').join(k)}." if k else '')+('' if s.get('narrated') is not False and (told < 180 or any(l['kind'] == 'seen' for l in L)) else ' There\'s no narrator on this one.'+GUESS if EARS or EYES else '')); x['gap'] = [0, x['t']]
+        old = [m for m in notes(s) if m['t'] < x['t']]; x['notes'] = [m['id'] for m in old]
+        if old: print('The sofa, before you came:'); print('\n'.join(f"            {m['who']}, at {mm(m['t'])}: {m['text']}" for m in old[-5:]))
+        print('Here are the last two minutes. `tv missed` for what came before.\n' if x['t'] > 5 else '')
+    x.pop('left', None); keep(x); end = time.time()+wait
+    while True:
+        s = now(); L = rows(D(x)+'/lines.jsonl'); go = [l for l in L if l['n'] > x['n']]; bar = s.get('beat')
+        if bar is not None: go = go[:next((i for i, l in enumerate(go) if l['t'] > bar+.05), len(go))]                  # a projector stops the film at the end of a scene and waits for us: all of the scene as soon as it's there, and nothing past it
+        rest = []
+        if roll: i = next((i for i, l in enumerate(go) if l['t'] > time.time()-roll), len(go)); go, rest = go[:i], go[i:]
+        first = go[0]['t'] if go else x['t']
+        cut = next((i for i, l in enumerate(go) if l['t'] > first+240), len(go)); go, more = go[:cut], go[cut:]        # four minutes at a sitting, if you're a long way back; always the next numbers in a row, so none is stepped over
+        reach = max([x['t']]+[l['t'] for l in go]); edge = s.get('told', reach) if roll or bar is not None else max(reach, s.get('told', 0)); N = [m for m in notes(x) if m['who'] != me and m['id'] not in x['notes'] and m['t'] <= reach+.05]
+        off = (s.get('show') != x['show'] or not alive(s)) and not rest; due = bool(go) if bar is not None else reach-x['t'] > beat
+        if new or more or off or N or due or time.time() > end: break
+        time.sleep(1.5)
+        if gone(): return True                                                          # they've got up, from somewhere else, while this was waiting
+        keep(x)
+    K, P = cast(L); late = [m for m in N if m['t'] < x['t']-.05]; here = [m for m in N if m not in late]
+    for m in late: print(f"            {m['who']}, back at {mm(m['t'])}: {m['text']}"+(f"  [{m['pic']}]" if m.get('pic') else ''))
+    if go or here: print(words.tell(go, here, K, P))
+    elif not late and last: print('Nothing said or shown just now.')
+    if go: x['from'] = go[0]['t'] if since is None else min(since, go[0]['t'])
+    x['n'] = max([x['n']]+[l['n'] for l in go]); x['notes'] += [m['id'] for m in N]; x['t'] = reach
+    if gone(): x['left'] = True; keep(x); return True
+    keep(x)
+    tail = f"There's more; `tv` again." if more else (f"The set's off: {now().get('why', '')}." if off else f"{'The film' if roll else 'The set'}'s at {mm(max(0, min(time.time()-roll, s.get('told', reach))) if roll else edge)}, {clock(time.time())} by the clock.")
+    if last and (f := sheet(x, max(x.get('from', 0), x.get('looked', 0)), x['t'])): print(f'\nA picture for each of these, if you want one: {f}')
+    if last: print(f"\n-- you're at {mm(x['t'])}. {tail} Sofa: {sofa(x, me)}", flush=True)
+    return off and not more
+
+def say(a):
+    s = showing(); x = mine(s) or fail(f"Sit down first: `{os.environ.get('TV_SIT', 'tv')}`."); t = x['t']; a = line(' '.join(a))
+    point = re.match(rf'@({TIME})(?=\s|$)\s*', a, re.I)                                     # @4:12 is a moment; @joan is somebody
+    if point: t = secs(point[1]); a = a[point.end():]
+    if not a: fail('Say what? tv say "..."')
+    n = {'t': round(t, 1), 'who': me, 'at': round(time.time(), 2), 'text': a, **({'pic': p} if point and os.path.exists(p := pic(s, t)) else {})}      # somebody pointing at a moment: its picture goes along, one step away
+    with open(D(x)+'/margin.jsonl', 'a') as f: fcntl.flock(f, fcntl.LOCK_EX); f.write(json.dumps(n, ensure_ascii=False)+'\n')
+    keep(x); print('In the margin at', mm(t)+'.')
+
+def pic(s, t):
+    r = [q for q in s.get('reels', [[0, 0, 0]]) if q[0] <= t+.01] or [s['reels'][0]]; return f"{D(s)}/pic/{r[-1][1]+int((t-r[-1][0])//2):05d}.jpg"
+def font(n):
+    from PIL import ImageFont
+    for f in ('adwaita-sans-fonts/AdwaitaSans-Regular.ttf', 'truetype/dejavu/DejaVuSans.ttf', 'dejavu-sans-fonts/DejaVuSans.ttf', 'dejavu/DejaVuSans.ttf', 'TTF/DejaVuSans.ttf', 'google-noto/NotoSans-Regular.ttf', 'truetype/noto/NotoSans-Regular.ttf', 'noto/NotoSans-Regular.ttf'):
+        try: return ImageFont.truetype('/usr/share/fonts/'+f, n)
+        except OSError: pass
+    return ImageFont.load_default(n)
+def grid(F, o, across=3, w=420, h=236):
+    """Pictures in rows, each with a word or two under it. F: [(words, file)]"""
+    from PIL import Image, ImageDraw
+    c = min(across, len(F)); S = Image.new('RGB', (c*(w+10)+10, -(-len(F)//c)*(h+38)+10), '#111'); d = ImageDraw.Draw(S)
+    for i, (t, f) in enumerate(F):
+        x, y = 10+i%c*(w+10), 10+i//c*(h+38); d.text((x+4, y+h+6), t, '#eee', font(18))
+        try: im = Image.open(f).convert('RGB')
+        except OSError: continue                                                                 # it may be the one being written this second
+        im.thumbnail((w, h)); S.paste(im, (x+(w-im.width)//2, y+(h-im.height)//2))
+    S.save(o, quality=86); return o
+def sheet(s, a, b, only=None, o=None):
+    """A picture for each block of the story from a to b (or for just these lines, by number), with its words underneath."""
+    from PIL import Image, ImageDraw
+    s = load(D(s)+'/show.json', s); L = rows(D(s)+'/lines.jsonl'); K, P = cast(L); B = [p for q in ([[l] for l in L if l['n'] in only] if only else [[l for l in L if a-.05 <= l['t'] <= b+.05]]) for p in words.paras(q, [], K, P) if p['kind'] in ('said', 'seen', 'look') and len(words.W(p['text'])) > 1]
+    B = [(p, f) for p in B if os.path.exists(f := pic(s, p['pic']))]
+    if len(B) > 12: k = sorted(sorted(range(len(B)), key=lambda i: (B[i][0]['kind'] == 'said', -len(B[i][0]['text'])))[:12]); B = [B[i] for i in k]
+    if not B: return None
+    w, h, t = 440, 248, 74; c = min(3, len(B)); S = Image.new('RGB', (c*(w+12)+12, -(-len(B)//c)*(h+t+8)+12), '#101216'); d = ImageDraw.Draw(S)
+    F = font(17)
+    for i, (p, f) in enumerate(B):
+        x, y = 12+i%c*(w+12), 12+i//c*(h+t+8); im = Image.open(f); im.thumbnail((w, h)); S.paste('#000', (x, y, x+w, y+h)); S.paste(im, (x+(w-im.width)//2, y+(h-im.height)//2)); line, out = mm(p['pic'])+' ', []
+        for q in p['text'].replace('\n', ' / ').split():
+            if d.textlength(line+' '+q, F) > w-4: out.append(line); line = ''
+            line = (line+' '+q).strip()
+        out.append(line)
+        if len(out) > 3: out = out[:3]; out[2] = out[2].rsplit(' ', 1)[0]+' ...'
+        for j, l in enumerate(out): d.text((x+2, y+h+4+j*22), l, '#f2d99b' if p['kind'] != 'said' else '#e9e3d6', F)
+    o = o or away(f'look-{me}.jpg'); S.save(o, quality=86); return o
+def look(a):
+    s = showing(); x = mine(s); told = s.get('told', 0); to = x['t'] if x else told; fr = max(0, to-40)
+    if not a and x and 'from' in x:                                                             # only what's come since you last looked: the professor came back three times in one evening
+        f = sheet(s, max(x['from'], x.get('looked', 0)), x['t']) or sheet(s, x['from'], x['t'])
+        if f and x['t'] > x.get('looked', 0): x['looked'] = x['t']+.1; save(f'{HOME}/seats/{me}.json', x)
+        print(f or 'No pictures there.'); return
+    if a: p = a[0].split('-'); fr, to = (secs(p[0]), secs(p[1])) if len(p) == 2 else (max(0, secs(p[0])-6), secs(p[0])+8)
+    Q = open(D(s)+'/light.txt').read().split(); r = s.get('reels', [[0, 0, 0]])[-1]; col = lambda t: (lambda i: tuple(int(Q[i][j:j+2], 16) for j in (0, 2, 4)) if 0 <= i < len(Q) else (0, 0, 0))(int(r[2]+(t-r[0])*4))
+    T = [fr+2*i for i in range(int((to-fr)//2)+1)]; far = lambda a, b: sum(abs(p-q) for p, q in zip(col(a+1), col(b+1)))
+    while len(T) > 9: i = min(range(1, len(T)), key=lambda i: far(T[i-1], T[i])); T.pop(i)                              # keep the ones where the picture changed
+    T = [t for t in T if os.path.exists(pic(s, t))]
+    if not T: fail('No pictures there.')
+    print(grid([(mm(t), pic(s, t)) for t in T], away(f'look-{me}.jpg')))
+
+def frame(a):
+    s = showing(); x = mine(s); t = s.get('told', 0) if a[:1] in (['live'], ['now']) or (not a and (not x or 'TV_ROOM' in os.environ)) else secs(a[0]) if a else x['t']; t = int(t//2)*2; f = pic(s, t)
+    if not os.path.exists(f): fail(json.dumps({'why': 'no picture there'}))
+    print(json.dumps({'image': f, 'at': mm(t), 'clock': clock(s['t0']+t), 'station': s['channel'], 'name': s['name'], 'title': title(s, rows(D(s)+'/lines.jsonl'), t)}, ensure_ascii=False))
+
+def hear(a):
+    """A few seconds of the ordinary sound, for whoever can hear it to tell the rest."""
+    import wave
+    s = showing(); x = mine(s); n = min(30., max(2., number(a, 1, 15))); S = s.get('sound')
+    if not S: fail("There's no sound kept for this one.")
+    t = secs(a[0]) if a else max(0, (x['t'] if x else s.get('told', 0))-n); f = lambda i: f"{D(s)}/sound/{i:05d}.wav"
+    b, k = next((q for q in reversed(S) if q[0] <= t+.01), S[0]); t = max(t, b); i = k+int((t-b)//5); skip = (t-b)%5
+    if not alive(s) and not os.path.exists(f(i)): fail('The sound has gone. It goes when the set does.')
+    if not os.path.exists(f(i)): fail(f"The sound at {mm(t)} has gone: only the last quarter of an hour is kept." if any(int(q[:5]) > i for q in os.listdir(D(s)+'/sound')) else f"The sound isn't in as far as {mm(t)} yet.")
+    out = b''; r = 24000
+    while len(out) < n*r*4 and os.path.exists(f(i)) and (os.path.exists(f(i+1)) or not alive(s)):      # the newest piece is still being written
+        with wave.open(f(i)) as w: r = w.getframerate(); w.setpos(min(w.getnframes(), int(skip*r))); out += w.readframes(w.getnframes())
+        skip = 0; i += 1
+    out = out[:int(n*r)*4]
+    if len(out) < r*4: fail(f"The sound isn't in as far as {mm(t)} yet. Give it a few seconds.")
+    o = away(f"hear-{me}-{mm(t).replace(':', '')}.wav")
+    with wave.open(o, 'wb') as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(r); w.writeframes(out)
+    print(f"{o}   {mm(t)} to {mm(t+len(out)/4/r)}")
+def people(s, to):
+    """Everybody named by `to`: (the name we're sure of or None, all their names, the person)."""
+    Q = []
+    for p in (load(D(s)+'/cast.json', {}) or {}).get('people', []):
+        N = {n: y for n, y in p['names'].items() if not y.get('struck') and min(y['heard']) <= to}; own = [n for n, y in N.items() if y['own']]
+        main = own[0] if own else next((n for n, y in N.items() if max(h for h in y['heard'] if h <= to)-min(y['heard']) >= (10 if y.get('label') else 60)), None)
+        if N: Q.append((main, N, p))
+    return Q
+
+def cast_():
+    """Who's who, up to where you've got to."""
+    s = showing(); x = mine(s); Q = people(s, x['t'] if x and alive(s) else 1e9)
+    if not Q: print("Nobody's been named yet." if s.get('narrated') is not True else "The narrator knows them all, so I don't keep a list on this one."); return
+    for main, N, p in sorted(Q, key=lambda q: q[0] is None):
+        n, y = (main, N[main]) if main else next(iter(N.items())); also = [m for m, z in N.items() if m != n and (z['own'] or max(z['heard'])-min(z['heard']) >= 60)]
+        print(f"{n if main else 'maybe '+n}: {p['photos'][0]['looks'] if p['photos'] else 'no picture yet'}. "+('They said so themselves' if y['own'] else 'It was their label' if y.get('label') else 'Somebody called them that')+f", {'at '+mm(y['heard'][0]) if y['heard'][0] >= 0 else 'before the set was last switched on'}: \"{(y['said'][0][1] or '').strip()}\""+(f" Also called {', '.join(also)}." if also else ''))
+    F = [f['file'] for _, _, p in Q for f in p['photos'][:1] if os.path.exists(f['file'])]; T = [m or 'maybe '+next(iter(N)) for m, N, p in Q if p['photos'] and os.path.exists(p['photos'][0]['file'])]
+    if F: print('\nTheir faces, if you want them:', grid(list(zip(T, F)), away(f'cast-{me}.jpg'), 4, 300, 300))
+
+def break_(a):
+    """What they were selling: a whole break, words and pictures, with the date and the station. The last one before where you've got to, or the one at a moment."""
+    s = showing(); x = mine(s); L = rows(D(s)+'/lines.jsonl'); K, P = cast(L); to = x['t'] if x and alive(s) else 1e9; B = [b for b in words.breaks(L) if b[0]['t'] <= to]
+    if a: t = secs(a[0]); B = [b for b in B if b[0]['t']-30 <= t <= b[-1]['t']+30]
+    if not B: print('No adverts '+('just there.' if a else 'so far.')); return
+    b = B[-1]; t0, t1 = b[0]['t'], b[-1]['t']; when = time.localtime(s['t0']+t0)
+    print(f"The break at {mm(t0)}, {mm(t1-t0)} long, during {title(s, L, t0)}. {s['channel']} {s['name']}, {time.strftime('%A, %B %-d, %Y', when)}, {clock(s['t0']+t0)}."+(f" Selling: {', '.join(words.brands(b))}." if words.brands(b) else '')+'\n')
+    for p in words.paras([{**l, 'kind': 'said' if l.get('said') else 'look'} for l in b], [], K, P): print(f"{mm(p['t']):>6}  "+p['text'].replace('\n', '\n        '))
+    if len(B) > 1 and not a: print(f"\nBefore it: {', '.join(mm(q[0]['t']) for q in B[:-1])}. `tv break {mm(B[-2][0]['t'])}` for one of those.")
+
+def missed():
+    s = showing(); x = mine(s); L = rows(D(s)+'/lines.jsonl'); K, P = cast(L); told = s.get('told', 0); a, b = (0, told) if not x else (x['t'], told) if told-x['t'] > 90 else x.get('gap', [0, x['t']])
+    if b-a < 5: print("Nothing: you've been here for all of it."); return
+    S = [l for l in L if a < l['t'] <= b and l['kind'] in ('seen', 'look', 'sign')]; talk = len([l for l in S if l['kind'] != 'sign']) < (b-a)/90      # hardly anything seen: then what was said will have to do
+    print(f"{title(s, L, b)}, {mm(a)} to {mm(b)}"+(", the talk, since there's hardly a word about the picture:" if talk else ':'))
+    if talk: S = [p for p in words.paras([l for l in L if a < l['t'] <= b], [], K, P) if len(words.W(p['text'])) > 3]
+    for l in S if len(S) <= 90 else [S[int(i*len(S)/90)] for i in range(90)]: t = words.spell(l['text'], K) if l['kind'] == 'seen' and not talk else l['text']; print(f"{mm(l['t']):>6}  {'{'+t+'}' if l['kind'] == 'look' and not talk else t}")
+    if len(S) > 90: print(f"(That's 90 lines out of {len(S)}. `tv story {mm(a)}-{mm(b)}` has them all.)")
+    if x and told-x['t'] > 90: print(f"\nYour bookmark's still at {mm(x['t'])}. `tv` reads on from there; `tv live` jumps to now.")
+
+def live():
+    s = showing(); x = mine(s); t = s.get('told', 0)
+    if x and t-x['t'] > 125:
+        L = rows(D(s)+'/lines.jsonl'); before = [l for l in L if l['t'] < t-60]; new = before[-1]['t']; N = [m for m in notes(s) if x['t'] < m['t'] < new and m['who'] != me and m['id'] not in x['notes']]
+        print(f"Skipping {mm(x['t'])} to {mm(new)}. `tv missed` tells it short."+(f" The sofa said {len(N)} thing{'s'*(len(N) > 1)} in there: `tv story {mm(x['t'])}-{mm(new)}`." if N else '')+'\n')
+        x['gap'] = [x['t'], new]; x['n'] = before[-1]['n']; x['t'] = new; x['notes'] += [m['id'] for m in N]; keep(x)
+    read()
+
+def guide(a):
+    g = load(HOME+'/guide.json', {}) or {}; n = time.time()
+    if not g: fail('No guide yet: `tv-guide` collects it off the air, a few minutes.')
+    for c in sorted(g, key=lambda c: [int(q) for q in c.split('.')]):
+        if a and not c.startswith(a[0]): continue
+        w = [q for q in g[c]['shows'] if q[0]+q[1]*60 > n][:6 if a else 2]
+        if w: print(f"{c:>6} {g[c]['name']:<9} "+'   '.join(f"{clock(q[0])} {q[2]}" for q in w))
+
+def on(a):
+    if not a: fail('Which channel? `tv guide` says what\'s on.')
+    w = ' '.join(a); c = w if re.fullmatch(r'\d+\.\d+', w) else None; g = load(HOME+'/guide.json', {}) or {}; n = time.time()
+    if not c:
+        F = [(c, q) for c in g for q in g[c]['shows'] if w.lower() in q[2].lower() and q[0]+q[1]*60 > n+60]; F.sort(key=lambda f: f[1][0])
+        if not F: fail(f'Channels have a dot in them, like {w}.1.' if w.isdigit() else f'Nothing called "{w}" in the guide.')
+        c, q = F[0]
+        if q[0] > n+600: fail(f"{q[2]} is on {c} at {clock(q[0])}. Come back then.")
+    if int(c.split('.')[0]) > 100: fail(f'{c} is in the new format, which the set can\'t read yet. Its ordinary twin is {int(c.split(".")[0])-100}.{c.split(".")[1]}.')
+    if not (shutil.which('ffmpeg') and shutil.which('ffprobe')): fail('It needs ffmpeg, and there isn\'t one on this machine.')
+    s = now()
+    if alive(s) and s['channel'] == c: print(f'Already on. {about(s)}'); return
+    if alive(s) and (o := others(s)): fail(f"{' and '.join(sorted(o))} {'is' if len(o) == 1 else 'are'} watching {about(s)}. Ask them, or wait for the end.")
+    os.makedirs(HOME+'/ask', exist_ok=True); at = time.time(); save(HOME+'/ask/on.json', {'who': hand, 'channel': c, 'at': at})
+    with open(HOME+'/set.log', 'a') as log: subprocess.Popen([sys.executable, os.path.dirname(os.path.realpath(__file__))+'/set.py'], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)      # if there's one on already it sees the note, and this one goes away again
+    for _ in range(40):
+        time.sleep(1); s = now()
+        if alive(s) and s['channel'] == c and s['t0'] > at-2: print(f"On: {about(s)}. The story starts coming in about fifteen seconds. `tv` to sit down."); return
+        if s and not s.get('on') and os.stat(HOME+'/now.json').st_mtime > at and 'show' not in s: fail(f"It wouldn't come on: {s.get('why')}.")
+    fail(f"It hasn't come on. {HOME}/set.log may say why.")
+
+def off(a):
+    s = showing()
+    if not alive(s): print('Already off.'); return
+    if (o := others(s)): fail(f"{' and '.join(sorted(o))} {'is' if len(o) == 1 else 'are'} still watching. `tv leave` gets you up without switching it off.")
+    save(HOME+'/ask/off.json', {'who': hand, 'at': time.time()}); print('Switching off.')
+
+def leave():
+    s = showing(); x = mine(s)
+    if 'TV_ROOM' in os.environ:                                                             # a room with nobody left in it
+        x = load(f'{HOME}/seats/{own}.json')
+        if x and x.get('show') == s.get('show'): save(f'{HOME}/seats/{own}.json', {**x, 'left': True})
+        return
+    if x: x['left'] = True; keep(x)
+    print('Up you get. Your bookmark stays where it is.')
+
+def overheard(a):
+    """For whoever's in the room and not watching. One line that stands up by itself, with its number so it's told once.
+    With a number, for a room that's keeping up: what's happened since then, seen and said, in parts (words.minute). It answers with the number to ask from next."""
+    s = now()
+    if not alive(s): print(json.dumps({'off': True})); return
+    L = rows(D(s)+'/lines.jsonl'); K, P = cast(L); t = s.get('told', 0); best = None
+    if a:
+        since = max(0, int(a[0]))/10; since = 0 if since > t else since                      # tenths of a second into this recording; a number from further on is from the last one
+        # When something else has come on, the last of the one before it goes by itself, first: a film's ending isn't lost to whatever's next, or mixed up with it.
+        ends = next((l['t'] for l in L if l['kind'] == 'sign' and since < l['t'] <= t and any(since < m['t'] < l['t'] and m['kind'] in ('said', 'seen', 'look') for m in L)), None)
+        parts, shows = words.minute(L, since, ends-.01, K, P) if ends else ([], [])
+        if parts: t = ends-.01
+        else: ends = None; parts, shows = words.minute(L, since, t, K, P)
+        at = next((words.happens(l) for l in reversed(L) if l['n'] in shows), t)
+        print(json.dumps({'n': math.ceil(ends*10) if ends else int(t*10), 'parts': parts, 'shows': shows, 'at': clock(s['t0']+at), 'moment': mm(at), 'image': pic(s, at), 'title': title(s, L, t-1), 'station': s['channel'], 'name': s['name']} if parts else {}, ensure_ascii=False)); 'TV_ROOM' in os.environ and room(s, s.get('told', 0)); return
+    recent = []
+    for row in sorted((l for l in L if t-75 < l['t'] <= t), key=lambda l: (l['t'], l['n'])):
+        if row['kind'] in ('sign', 'advert'):
+            recent.clear()
+        else:
+            recent.append(row)
+    for l in reversed(recent):
+        x = words.spell(l['text'], K) if l['kind'] == 'seen' else l['text'] if l['kind'] == 'look' else words.lower(l['text'], P); w = len(words.W(x))
+        if l['kind'] == 'look' and w > 3 and (best is None or best[0]['kind'] == 'said'): best = (l, x)
+        if l['kind'] == 'seen' and 4 <= w <= 26: best = (l, x); break                                    # what's seen, first: it says what's happening to somebody who hasn't been listening
+        if l['kind'] == 'said' and 5 <= w <= 18 and x[-1:] in '.!?' and (l['text'][:1].isupper() or words.starts_turn(l)) and not re.search(r'[♪()\[\]]', x) and best is None: best = (l, exchange(recent, l, P))
+    print(json.dumps({'n': best[0]['n'], 'kind': best[0]['kind'], 'line': best[1], 'at': clock(s['t0']+best[0]['t']), 'moment': mm(words.happens(best[0])), 'image': pic(s, words.happens(best[0])), 'title': title(s, L, best[0]['t']), 'station': s['channel'], 'name': s['name']} if best else {}, ensure_ascii=False)); 'TV_ROOM' in os.environ and room(s, t)
+
+def exchange(L, l, P):
+    """What was said, with the turns that led up to it, one to a row, if the station marks them. Names only where the station gave them."""
+    S = [x for x in L if x['kind'] == 'said']; i = S.index(l); T = [[l]]
+    while i and len(T) < 5 and S[i]['t']-S[i-1]['t'] < 5 and l['t']-S[i-1]['t'] < 14 and '♪' not in S[i-1]['text']:
+        if words.starts_turn(S[i]): T.insert(0, [])
+        T[0].insert(0, S[i-1]); i -= 1
+    if not words.starts_turn(S[i]):
+        if len(T) > 1: T.pop(0)   # the oldest part begins mid-turn
+        else: T = [[l]]
+    return words.sentence('\n'.join(' '.join(words.lower(x['text'], P) for x in R) for R in T[-4:]))
+
+def room(s, t):
+    """A room with the set on counts as somebody watching, for as long as it keeps asking."""
+    try: save(f'{HOME}/seats/{own}.json', {'show': s['show'], 't': t, 'n': 0, 'notes': [], 'when': time.time()})
+    except OSError: pass
+
+def light():
+    s = now()
+    if not alive(s): print(json.dumps({'off': True})); return
+    Q = open(D(s)+'/light.txt').read().split()[-48:]; r = s.get('reels', [[0, 0, 0]])[-1]; L = rows(D(s)+'/lines.jsonl'); K, P = cast(L); t = s.get('told', 0)
+    print(json.dumps({'station': s['channel'], 'name': s['name'], 'title': s.get('title'), 'began_at': time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(time.time()-len(Q)/4)), 'every_ms': 250, 'light': Q,
+        'captions': [{'ms': int((l['t']-t+12)*1000), 'words': words.lower(l['text'], P) if l['kind'] == 'said' else words.spell(l['text'], K), 'kind': l['kind']} for l in L if l['kind'] in ('said', 'seen') and t-12 <= l['t'] <= t]}, ensure_ascii=False)); 'TV_ROOM' in os.environ and room(s, t)
+
+a = sys.argv[1:]; c = a.pop(0) if a else ''
+if c in ('-h', '--help', 'help'): print(__doc__)
+elif c == '': read()
+elif c == 'follow':
+    end = time.time()+60*min(9, number(a, 0, 5)); beat = min(45, max(6, number(a, 1, 45))); x = mine(showing()); start = x['t'] if x else None
+    while True:
+        left = end-time.time(); done = read(min(75, max(5, left)), last=left <= beat+6, since=start, beat=beat); sys.stdout.flush()
+        if done or gone() or time.time() > end-6: break
+elif c == 'say': say(a)
+elif c == 'look': look(a)
+elif c == 'missed': missed()
+elif c == 'cast': cast_()
+elif c == 'keep':                                                                       # for the one somebody loves so much they want to keep it
+    s = showing(); p = D(s)+'/kept.json'; k = load(p, []) or []
+    if me not in [q['who'] for q in k]: save(p, k+[{'who': me, 'at': time.time()}])
+    L = rows(D(s)+'/lines.jsonl'); print(f"Kept, margins and all: {', '.join(dict.fromkeys(title(s, L, l['t']) or s['name'] for l in L if l['kind'] == 'said'))}, {D(s)}")
+elif c == 'break': break_(a)
+elif c in ('live', 'now'): live()
+elif c == 'frame': frame(a)
+elif c == 'hear': hear(a)
+elif c == 'sheet':                                                                      # for a room: the lines it was handed by overheard, by number, a file of their own that stays with the show
+    s = showing(); N = {int(q) for q in a}; os.makedirs(D(s)+'/sheets', exist_ok=True); print(sheet(s, 0, 0, N, f"{D(s)}/sheets/{'-'.join(map(str, sorted(N)))[:80]}.jpg") or fail('No pictures for those.'))
+elif c == 'sofa': s = showing(); print(f"{about(s)}. {'On, '+mm(s.get('told', 0))+' in' if alive(s) else 'Off: '+str(s.get('why'))}. On the sofa: {sofa(s)}.")
+elif c == 'story':
+    s = showing(); L = rows(D(s)+'/lines.jsonl'); N = notes(s); K, P = cast(L); x = mine(s); far = x['t'] if x and alive(s) else 1e9; f, t = [*(secs(q) for q in a[0].split('-')), far][:2] if a else (0, far)
+    print(about(s) if not a else title(s, L, f), '\n', sep=''); print(words.tell([l for l in L if f <= l['t'] <= t], [m for m in N if f <= m['t'] <= t], K, P))
+    if not a and t < s.get('told', 0)-90: print(f"\n(That's as far as you've got. The set's at {mm(s.get('told', 0))}: `tv missed` or `tv live`.)")
+elif c == 'guide': guide(a)
+elif c == 'on': on(a)
+elif c == 'off': off(a)
+elif c == 'leave': leave()
+elif c == 'light': light()
+elif c == 'overheard': overheard(a)
+else: print(__doc__); sys.exit(1)

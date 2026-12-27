@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""A projector for the front row. It shows a saved film to everybody at the same moment, a scene at a time, and holds still while people are being funny.
+
+  projector SHOW [FROM-TO] [--scene 20] [--hold 8] [--most 60] [--view 18996]
+
+SHOW is one the set has kept, or a film you've made into one with tv-film (film-station). FROM-TO in minutes and seconds (8:51-20:00), if you don't want it all.
+Everybody else sits down with front-row.
+  --scene   about how many seconds of film to a scene. It's cut where the narrator speaks or nobody does, never inside a sentence.
+  --hold    how long it stays on a scene once everybody has it. Each joke starts that again, so there's time to top it.
+  --most    and the longest it stays, however funny you are.
+  --view    a port on this machine: http://127.0.0.1:PORT is the view from the back of the house, for whoever's at a screen. It keeps up by itself.
+Nobody in the row: it waits, for twenty minutes, and then goes home. Somebody gone quiet for a minute isn't waited for. Saying nothing is fine; it rolls on by itself.
+Every scene's last picture is kept in HOME/reel until the next film."""
+import argparse, fcntl, http.server, json, os, re, sys, threading, time
+sys.path[:0] = [HERE := os.path.dirname(os.path.realpath(__file__)), HERE+'/../set']; from files import save
+from settings import HOME
+p = argparse.ArgumentParser(usage=__doc__); p.add_argument('show'); p.add_argument('part', nargs='?', default='0:00-999:00'); p.add_argument('--home', default=HOME+'/front-row', help=argparse.SUPPRESS)
+p.add_argument('--scene', type=float, default=20); p.add_argument('--hold', type=float, default=8); p.add_argument('--most', type=float, default=60); p.add_argument('--view', type=int, default=18996); p.add_argument('--name'); a = p.parse_args()
+SRC = os.path.abspath(a.show if os.path.isdir(a.show) else f'{HOME}/shows/{a.show}'); a.show = os.path.basename(SRC); os.path.exists(SRC+'/lines.jsonl') or sys.exit(f"There's no show called {a.show}. There's: {', '.join(sorted(os.listdir(HOME+'/shows'))[-12:]) if os.path.isdir(HOME+'/shows') else 'nothing yet'}."); D = f'{a.home}/shows/{a.show}'; sec = lambda x: sum(float(q)*60**i for i, q in enumerate(reversed(x.split(':'))))
+try: f, t = map(sec, a.part.split('-'))
+except ValueError: sys.exit(f'"{a.part}" isn\'t a stretch of film. It goes like this: 8:51-20:00')
+mm = lambda t: f"{int(t)//60}:{int(t)%60:02d}"
+def rows(p):
+    try: return [json.loads(l) for l in open(p) if l.endswith('\n')]
+    except FileNotFoundError: return []
+def scenes(L):
+    out = [[]]
+    for l, nxt in zip(L, L[1:]+[None]):
+        out[-1].append(l)
+        if nxt is None: break
+        d = nxt['t']-out[-1][0]['t']; whole = l['kind'] != 'said' or re.search(r'[.?!…♪)"”]\s*$', l['text'])
+        if d >= a.scene*1.7 or (d >= a.scene*.7 and whole and (nxt['kind'] in ('seen', 'look', 'sign') or nxt['t']-l['t'] >= 2.2)): out.append([])
+    return out
+info = json.load(open(SRC+'/show.json')); L = [l for l in rows(SRC+'/lines.jsonl') if f <= l['t'] <= t ]; L or sys.exit(f'There\'s nothing in {a.show} from {mm(f)} to {mm(t)}.'); sign = [l for l in rows(SRC+'/lines.jsonl') if l['kind'] == 'sign' and l['t'] <= min(m['t'] for m in L)+1]
+for l in L:
+    if l['kind'] == 'advert': l['kind'] = 'said' if l.get('said') else 'look'                     # tonight the salesman is the film, so nothing's tidied away as an advert
+L = [{**l, 'n': i+1} for i, l in enumerate(sorted(L, key=lambda l: l['t']))]; S = scenes(L)
+os.makedirs(D, exist_ok=True); os.makedirs(a.home+'/seats', exist_ok=True); only = open(a.home+'/projector.lock', 'w')
+try: fcntl.flock(only, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError: sys.exit("There's a film on already. Sit down with front-row, or wait for the lights.")      # before anything's cleared away: there may be people in there
+try: door = a.view and http.server.ThreadingHTTPServer(('127.0.0.1', a.view), None)
+except OSError as e: sys.exit(f"Port {a.view} is taken ({e.strerror}). Choose another with --view, or --view 0 to do without.")
+os.path.lexists(D+'/pic') or os.symlink(SRC+'/pic', D+'/pic'); [open(f'{D}/{n}.jsonl', 'w').close() for n in ('margin', 'lines')]
+for n in ['stone.json']+['seats/'+q for q in os.listdir(a.home+'/seats')]: os.path.exists(f'{a.home}/{n}') and os.remove(f'{a.home}/{n}')     # a clean house each time
+json.dump([s[-1]['t'] for s in S], open(D+'/ends.json', 'w'))                                    # where each scene stops, for `page`
+title = re.sub(' begins$', '', sign[-1]['text']) if sign else info.get('title'); title = a.name or title; began = time.time(); beat = S[0][0]['t']-1
+def put(**k):
+    x = {**info, 'on': True, 'why': None, 'title': title, 't0': time.time()-beat, 'told': beat, 'beat': beat, **k}; save(a.home+'/now.json', x)
+state = {'i': -1, 'scene': [], 'j': 0}
+def still(t):
+    r = [q for q in info.get('reels', [[0, 0, 0]]) if q[0] <= t+.01] or [info['reels'][0]]; return f"{SRC}/pic/{r[-1][1]+int((t-r[-1][0])//2):05d}.jpg"
+def paint():
+    """From the back of the house. If this breaks, the film goes on."""
+    import row; was = None; shape = {}; os.makedirs(a.home+'/reel', exist_ok=True); [os.remove(f'{a.home}/reel/{n}') for n in os.listdir(a.home+'/reel')]
+    while True:
+        time.sleep(1); i, sc = state['i'], state['scene']; M = rows(D+'/margin.jsonl')[state['j']:]
+        try: down = json.load(open(a.home+'/stone.json')).get('down')
+        except Exception: down = False
+        now = (i, len(M), down)
+        if not sc or now == was: continue
+        try:
+            t = next((l['t'] for l in sc if l['kind'] in ('look', 'seen')), sc[len(sc)//2]['t']); q = next((p for p in (still(t+2), still(t), still(t-4)) if os.path.exists(p)), None)
+            words = ' '.join(re.sub(r'^\W*>>\s*', '', l['text']) for l in sc if l['kind'] == 'said') or next((l['text'] for l in sc if l['kind'] in ('look', 'seen')), ''); f = f'{a.home}/reel/{i+1:03d}.jpg'; said = [(m['who'], m['text']) for m in M]
+            for w in sofa(): shape[w] = chose(w)                                                  # once you've sat down your place is kept, even if you've gone quiet
+            R = row.seat(shape); save(a.home+'/row.json', {w: s for w, s, _ in R})
+            row.draw(q, said, R, down=bool(down), line=words).save(f+'.new', 'JPEG', quality=86); os.replace(f+'.new', f); was = now; state['view'] = (f, f'{i+1}-{len(M)}-{int(bool(down))}')
+        except Exception as e: print('the painter:', type(e).__name__, e, flush=True); was = now
+def chose(w):
+    try: return json.load(open(f'{a.home}/shapes/{w}.json'))['shape']
+    except Exception: return None
+class Back(http.server.BaseHTTPRequestHandler):
+    """The view from the back of the house. It only listens on this machine."""
+    def do_GET(self):
+        if self.headers.get('host', '').split(':')[0] not in ('127.0.0.1', 'localhost'): return self.send_error(403)
+        f, n = state.get('view') or (None, 'waiting'); say = lambda b, t: (self.send_response(200), self.send_header('Content-Type', t), self.send_header('Cache-Control', 'no-store'), self.end_headers(), self.wfile.write(b))
+        if self.path.startswith('/now'): say(json.dumps({'n': n, 'scene': state['i']+1, 'of': len(S), 'title': title}).encode(), 'application/json')
+        elif self.path.startswith('/view.jpg') and f: say(open(f, 'rb').read(), 'image/jpeg')
+        elif self.path == '/': say(PAGE.encode(), 'text/html; charset=utf-8')
+        else: self.send_error(404)
+    def log_message(self, *x): pass
+PAGE = '''<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>The front row</title><style>
+html,body{margin:0;height:100%;background:#05060a;color:#a9a69d;font:17px/1.4 system-ui,sans-serif}main{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+img{max-width:100%;max-height:calc(100% - 40px);display:none}</style><main><img id=v alt="the film, with the front row along the bottom of it"><div id=t>The lights are going down.</div></main><script>
+let was='';const v=document.getElementById('v'),t=document.getElementById('t');async function look(){try{const q=await(await fetch('/now')).json();if(q.n!==was&&q.n!=='waiting'){was=q.n;v.src='/view.jpg?'+q.n;v.style.display='block'}
+t.textContent=q.n==='waiting'?q.title+'. Waiting for somebody to sit down.':q.title+' \u00b7 scene '+q.scene+' of '+q.of}catch(e){t.textContent='The lights are up.'}}look();setInterval(look,1000)</script></html>'''
+def sofa():
+    out = {}
+    for n in os.listdir(a.home+'/seats'):
+        try: x = json.load(open(f'{a.home}/seats/{n}'))
+        except Exception: continue
+        if n.endswith('.json') and x.get('show') == a.show and not x.get('left') and time.time()-x['when'] < 60: out[n[:-5]] = x['t']
+    return out
+print(f'{title}: {len(S)} scenes, {mm(S[0][0]["t"])} to {mm(S[-1][-1]["t"])}. Waiting for somebody to sit down.', flush=True); put()
+threading.Thread(target=paint, daemon=True).start()
+if door: door.RequestHandlerClass = Back; threading.Thread(target=door.serve_forever, daemon=True).start(); print(f'From the back of the house: http://127.0.0.1:{a.view}', flush=True)
+def home():
+    put(on=False, why='nobody came back'); print('Nobody on the sofa for twenty minutes. Off.', flush=True); sys.exit()
+while not sofa(): time.sleep(1); put(); time.time()-began > 1200 and home()
+empty = time.time(); time.sleep(a.hold)                                                                                # whoever's just behind them on the stairs
+for i, s in enumerate(S):
+    beat = s[-1]['t']
+    with open(D+'/lines.jsonl', 'a') as o: o.writelines(json.dumps(l, ensure_ascii=False)+'\n' for l in s)
+    shown = time.time(); got = None; j0 = len(rows(D+'/margin.jsonl')); put(); state.update(scene=s, j=j0, i=i)
+    while True:
+        time.sleep(.5); put(); now = time.time(); who = sofa(); M = rows(D+'/margin.jsonl')[j0:]
+        if who: empty = now
+        elif now-empty > 1200: home()
+        if not who: shown = now; continue                                                        # an empty sofa: hold the film
+        if got is None and (all(t >= beat-.05 for t in who.values()) or now-shown > 25): got = now
+        if got and now-max([got]+[m['at'] for m in M]) > a.hold: break
+        if got and now-got > a.most: break
+    print(f"scene {i+1}/{len(S)} to {mm(beat)}: {len(who)} here, had it in {got-shown:.0f}s, {len(M)} said, held {time.time()-shown:.0f}s", flush=True)
+put(on=False, why='the end'); time.sleep(4); print(f'The end. {len(S)} scenes of film in {(time.time()-began)/60:.0f} minutes, {len(rows(D+"/margin.jsonl"))} remarks.', flush=True)

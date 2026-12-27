@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""The whole of a sitting on one page, for whoever was in bed: every scene's picture with the row along the bottom, what the film said, and every remark.
+
+  keepsake "Plan 9 from Outer Space" "Sunday night, with Sam and Joan" > sunday.html
+
+It's of the last film you sat down to, so make it before the next one starts."""
+import sys, json, re, html, base64, io, os
+sys.dont_write_bytecode = True; H = os.path.dirname(os.path.realpath(__file__)); sys.path[:0] = [H, H+'/../set']; import row, words; from settings import HOME
+from PIL import Image
+if len(sys.argv) != 3 or sys.argv[1] in ('-h', '--help'): sys.exit(__doc__)
+title, sub = sys.argv[1:]; F = HOME+'/front-row'
+try: D = F+'/shows/'+json.load(open(F+'/now.json'))['show']; INK = {w: ink for w, _, ink in row.seat(json.load(open(F+'/row.json')))}
+except FileNotFoundError: sys.exit("Nobody's sat down to anything yet.")
+R = lambda p: [json.loads(l) for l in open(f'{D}/{p}.jsonl') if l.endswith('\n')]
+L, M = R('lines'), R('margin'); L.sort(key=lambda l: l['n'])
+S = json.load(open(f'{D}/ends.json'))          # where each scene stops; the projector writes it
+K = words.names(L); P = {w.lower(): w for w in K}; e = html.escape; out = []; mm = lambda t: f"{int(t)//60}:{int(t)%60:02d}"; prev = -1
+for i, end in enumerate(S):
+    sc = [l for l in L if prev < l['t'] <= end+.05]; rem = [m for m in M if prev < m['t'] <= end+.05]; prev = end+.05
+    f = f'{F}/reel/{i+1:03d}.jpg'
+    if not os.path.exists(f): continue
+    im = Image.open(f).crop((0, 0, row.W, row.PH)); im.thumbnail((1000, 1000)); b = io.BytesIO(); im.save(b, 'JPEG', quality=80)
+    film = ' '.join(e(re.sub(r'\{[^}]*\}:?\s*', '', p['text']).replace('\n', ' ')) for p in words.paras(sc, [], K, P) if p['kind'] != 'sign').replace('(Applause)', '').strip()
+    seen = [l['text'].strip('{} ') for l in sc if l['kind'] in ('look', 'seen')]
+    out.append(f"<section><div class=t>{mm(sc[0]['t']) if sc else mm(end)}</div><img src='data:image/jpeg;base64,{base64.b64encode(b.getvalue()).decode()}' alt='{e(' '.join(seen) or 'the row, from behind', quote=True)}'><p class=film>{film.strip()}</p>"
+      + ''.join(f"<p class=r><b style='color:rgb{INK.get(m['who'], (230, 230, 230))}'>{e(row.nice(m['who']))}</b> {e(m['text'])}</p>" for m in sorted(rem, key=lambda m: m['at'])) + '</section>')
+print(len(M), 'remarks,', sum(s.count('class=r') for s in out), 'on the page', file=sys.stderr)
+print(f"""<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{e(title)}</title><style>
+body{{background:#07080c;color:#ece8df;font:19px/1.5 'Noto Sans',system-ui,sans-serif;margin:0}}main{{max-width:860px;margin:0 auto;padding:40px 20px 90px}}h1{{font-size:34px;margin:0 0 6px}}
+.sub{{color:#a9a69d;margin:0 0 36px}}section{{margin:0 0 64px;position:relative}}img{{width:100%;display:block;border-radius:6px}}.t{{color:#83817a;font-size:15px;margin:0 0 6px}}
+.film{{font-family:'Noto Serif',Georgia,serif;font-style:italic;color:#aaa8b0;font-size:17px;margin:14px 0 14px}}.r{{margin:7px 0}}.r b{{margin-right:6px}}</style><main><h1>{e(title)}</h1><p class=sub>{e(sub)}</p>{''.join(out)}</main></html>""")

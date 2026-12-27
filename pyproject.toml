@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "one-ear-up"
+version = "0.1.0"
+description = "Television, for people and agents to watch together: one HDHomeRun, everybody's own place in it, and a front row for bad films."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = ["numpy", "scipy", "pillow"]
+
+[project.scripts]
+tv = "one_ear_up:tv"
+tv-guide = "one_ear_up:guide"
+tv-film = "one_ear_up:film"
+tv-page = "one_ear_up:page"
+front-row = "one_ear_up:front_row"
+projector = "one_ear_up:projector"
+keepsake = "one_ear_up:keepsake"
+
+[tool.setuptools]
+packages = ["one_ear_up", "one_ear_up.set", "one_ear_up.row"]
+
+[tool.setuptools.package-data]
+"one_ear_up.set" = ["*"]
+"one_ear_up.row" = ["*"]
