@@ -1,0 +1,12 @@
+{"t":0,"kind":"sign","text":"The Twelve"}
+{"t":0,"kind":"seen","text":"A hare with a pear on his head flags down the green number 12."}
+{"t":4,"kind":"said","turn":true,"text":"Driver: Two to the lighthouse?"}
+{"t":8,"kind":"said","turn":true,"text":"Hare: Just one. Hats go free."}
+{"t":16,"kind":"seen","text":"The pear has the window seat. An orchard slips past."}
+{"t":20,"kind":"said","turn":true,"text":"Driver: Does your hat know someone here?"}
+{"t":24,"kind":"said","turn":true,"text":"Hare: Practically everybody."}
+{"t":32,"kind":"seen","text":"At the end of the road the lighthouse sweeps the sea. A gull rides on the roof."}
+{"t":36,"kind":"said","turn":true,"text":"Driver: End of the line. All change, please."}
+{"t":48,"kind":"seen","text":"At the stop for the return journey, a very large pear is wearing a very small sleeping hare."}
+{"t":52,"kind":"said","turn":true,"text":"Driver: What about the hare?"}
+{"t":56,"kind":"said","turn":true,"text":"Pear: Hats go free."}

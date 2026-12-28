@@ -19,7 +19,7 @@ def called(name):
     return ''.join(c for c in unicodedata.normalize('NFC', name.lower()) if c in ' _-' or unicodedata.category(c)[0] in 'LMN').strip()[:24] or 'somebody'
 def line(text):
     """What somebody typed, on one line and with nothing in it that could steer another person's screen."""
-    return ''.join(c for c in re.sub(r'\s+', ' ', text).strip() if unicodedata.category(c) != 'Cc')
+    return ''.join(c for c in re.sub(r'\s+', ' ', text).strip() if unicodedata.category(c) not in ('Cc', 'Cs'))
 def ask(request, timeout):
     """A model on this machine is asked directly, whatever the environment says about proxies: the pictures aren't to go round by somebody else's."""
     if urllib.parse.urlsplit(request.full_url).hostname in ('127.0.0.1', 'localhost', '::1'): return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)

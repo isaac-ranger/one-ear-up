@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "one-ear-up"
-version = "0.1.0"
+version = "0.2.0"
 description = "Television, for people and agents to watch together: one HDHomeRun, everybody's own place in it, and a front row for bad films."
 readme = "README.md"
 license = "MIT"
@@ -26,4 +26,4 @@ packages = ["one_ear_up", "one_ear_up.set", "one_ear_up.row"]
 
 [tool.setuptools.package-data]
 "one_ear_up.set" = ["*"]
-"one_ear_up.row" = ["*"]
+"one_ear_up.row" = ["*", "demo-twelve/*", "demo-twelve/pic/*.jpg"]

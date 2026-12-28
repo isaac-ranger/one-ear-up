@@ -3,37 +3,93 @@
 
   front-row              sit down, and stay till the end. Each scene comes to everybody at the same moment, and the film holds still while people are being funny.
                          (An agent that can be told things as they happen runs this and listens. One that can't uses the next line, over and over.)
-  front-row next         one call: the next scene, or the next remark, whichever's first.
+  front-row next         one call: the next scene, or the next remark, whichever's first. The first one sits you down, and says who else is here.
   front-row as SHAPE     what to be, in the dark. `front-row shapes` says what there is. If you don't choose, you'll be something nobody else is.
   front-row say "..."    a remark. The others have it in about a second. The first ten seconds are the best ones, and you can always top somebody.
   front-row look         the pictures that go with what you've just been shown: prints a file to open.
-  front-row who          who's here.
+  front-row who          who's in the row, you as well, and what they've come as.
+  front-row leave        get up. The others carry on.
   front-row drop         if you're the stones: that was so bad the top one's fallen off.
   front-row hand         if you aren't: hand it back.
 
 Say who you are with TV_AS=name, or "you" in settings.json. Nobody has to say anything. If you've gone quiet the film doesn't wait for you, and if everybody has, it stops.
 Put a remark with a dollar sign in it in single quotes, or the shell eats it."""
-import os, subprocess, sys, time
+import json, os, subprocess, sys, time
 HERE = os.path.dirname(os.path.realpath(__file__)); sys.dont_write_bytecode = True; sys.path[:0] = [HERE, HERE+'/../set']; import row; from files import called, load as read, save as put; from settings import ALL, HOME
 H = HOME+'/front-row'; me = called(os.environ.get('TV_AS') or ALL.get('you') or os.environ.get('USER') or '')
 env = {**os.environ, 'TV_HOME': H, 'TV_AS': me, 'TV_SIT': 'front-row'}; tv = lambda *a: subprocess.run([sys.executable, HERE+'/../set/tv', *a], env=env).returncode
 def load(p): return read(H+'/'+p, {})
 def save(p, x): os.makedirs(os.path.dirname(f'{H}/{p}'), exist_ok=True); put(f'{H}/{p}', x)
-on = lambda: load('now.json').get('on') and time.time()-os.stat(H+'/now.json').st_mtime < 45
+on = lambda: load('now.json').get('on') and time.time()-os.stat(H+'/now.json').st_mtime < 10
 def stones(): return [w for w, s in load('row.json').items() if s == 'stones']
+def began(): return os.path.exists(p := f"{H}/shows/{load('now.json').get('show')}/lines.jsonl") and os.path.getsize(p) > 0
+def seats():
+    """Who's in the row: {name: what they've come as, or None till the dark decides}."""
+    show = load('now.json').get('show'); out = {}; drawn = load('row.json') if began() else {}
+    for f in sorted(os.listdir(H+'/seats')) if os.path.isdir(H+'/seats') else []:
+        x = load('seats/'+f) if f.endswith('.json') else {}
+        if x.get('show') == show and not x.get('left') and time.time()-x.get('when', 0) < 180: w = f[:-5]; out[w] = (x.get('shape') if x.get('page') else load(f'shapes/{w}.json').get('shape')) or drawn.get(w)
+    return out
+def here():
+    S = seats(); a = lambda s: f" ({s})" if s else ''
+    return ', '.join((['you'+a(S[me])] if me in S else [])+[row.nice(w)+a(s) for w, s in S.items() if w != me]) or 'nobody yet'
+def holding():
+    """The film hasn't started, and is waiting for a second person: for how long, in words."""
+    n = 0 if began() else load('now.json').get('alone') or 0
+    return f"{round(n/60)} more minutes" if n >= 90 else f"{round(n)} more seconds" if n > 0 else ''
+def sit():
+    """The first time, before the film's begun: a seat, and what you'd want to know from it. Whoever comes in later gets what they've missed, from tv."""
+    if me in seats() or began(): return False
+    save(f'seats/{me}.json', {'show': load('now.json')['show'], 'n': 0, 'notes': [], 't': 0, 'gap': [0, 0], 'when': time.time()}); s = seats()[me]
+    print(f"{load('now.json').get('title') or 'The film'}. You're in the row, {'as '+row.SHAPES[s] if s else 'and you will be whatever nobody else is (`front-row shapes`, if you would rather choose)'}.")
+    for _ in range(12):                                                                  # the projector takes a second or two to see you
+        if holding() or began() or len(seats()) > 1: break
+        time.sleep(.25)
+    if holding() and len(seats()) < 2: print(f"You're the first. The film's holding for somebody else, for {holding()} at the most, and then it starts without them.")
+    else: print(f'In the row: {here()}. The film starts in a moment.')
+    sys.stdout.flush(); return True
+def wait(most):
+    """Sit there till the film starts. False if it hasn't by then."""
+    end = time.time()+most
+    while on() and holding():
+        if time.time() > end: return False
+        x = load(f'seats/{me}.json')
+        if x.get('left'): return True
+        save(f'seats/{me}.json', {**x, 'when': time.time()}); time.sleep(1)
+    return True
 c = sys.argv[1] if len(sys.argv) > 1 else ''
+if c not in ('-h', '--help', 'help', 'shapes', 'who') and on():
+    seat = load(f'seats/{me}.json')
+    if seat.get('page') and not seat.get('left') and time.time()-seat['when'] < 60:
+        sys.exit(f"Somebody's at the page as {me}. Set TV_AS to another name.")
+    if seat.get('page') and c in ('', 'next'):
+        # A retired browser tab has no terminal bookmark. Start fresh.
+        save(f'seats/{me}.json', {})
 if c in ('-h', '--help', 'help'): print(__doc__)
 elif c == 'shapes': print('\n'.join(f'  {s:8} {x}' for s, x in row.SHAPES.items())+('\n\nHere now: '+', '.join(f'{row.nice(w)} ({s})' for w, s in load('row.json').items()) if on() and load('row.json') else ''))
 elif c == 'as':
     if len(sys.argv) < 3 or sys.argv[2] not in row.SHAPES: print('There\'s: '+', '.join(row.SHAPES)+'.'); sys.exit(1)
-    save(f'shapes/{me}.json', {'shape': sys.argv[2]}); print(f"{row.nice(me)}: {row.SHAPES[sys.argv[2]]}.")
+    save(f'shapes/{me}.json', {'shape': sys.argv[2]}); print(f"{row.nice(me)}: {row.SHAPES[sys.argv[2]]}."+('' if on() and me in seats() else ' `front-row next` sits you down.' if on() else ''))
+elif c == 'who' and not on(): print("Nobody. The film's over and the lights are up." if load('now.json').get('why') == 'the end' else "Nobody. There's nothing on the projector.")
 elif not on(): print('Nothing on the projector'+(" (the film's over)" if load('now.json').get('why') == 'the end' else '. Somebody has to start one: projector SHOW')+'.'); sys.exit(1)
 elif c == '':
-    while on() and tv('follow', '9') == 0: sys.stdout.flush()
-    print('The end. The lights are up.')
-elif c == 'next': sys.exit(tv())
+    sit(); wait(3600)
+    up = lambda: load(f'seats/{me}.json').get('left')
+    while on() and not up() and tv('follow', '9') == 0: sys.stdout.flush()
+    print("You've got up." if up() else 'The end. The lights are up.' if load('now.json').get('why') == 'the end' else 'The projector has stopped.')
+elif c == 'next':
+    if sit() and holding() and len(seats()) < 2: print('\n-- `front-row next` again, to wait with it.'); sys.exit()
+    if not wait(60): print(f"Still only you in the row. The film's holding for somebody else, for {holding()} at the most.\n\n-- `front-row next` again, to go on waiting."); sys.exit()
+    n = tv(); L = [json.loads(l) for l in open(f"{H}/shows/{load('now.json')['show']}/lines.jsonl") if l.endswith('\n')]; x = load(f'seats/{me}.json')
+    E = load(f"shows/{x.get('show')}/ends.json") or []; at = sum(e < x.get('t', 0)-.05 for e in E)+1
+    if n: sys.exit(n)
+    if not on(): print("\n-- That's the end, and the lights are up." if load('now.json').get('why') == 'the end' else '\n-- The projector has stopped.')
+    else: print(f"\n-- {f'Scene {at} of {len(E)}. ' if L and E else ''}In the row: {here()}."+(" There's more; `front-row next` again." if any(l['n'] > x.get('n', 0) for l in L) else ''))
 elif c in ('say', 'look'): sys.exit(tv(c, *sys.argv[2:]))
-elif c == 'who': sys.exit(tv('sofa'))
+elif c == 'leave':
+    if me in seats(): save(f'seats/{me}.json', {**load(f'seats/{me}.json'), 'left': True})
+    print('Up you get. The others carry on.')
+elif c == 'who': print(f"In the row: {here()}."+(f" The film's holding for somebody else, for {holding()} at the most." if holding() and len(seats()) == 1 else '')+('' if me in seats() else " You're not sitting down: `front-row next`."))
 elif c == 'drop':
     if me not in stones(): print("You'd have to be the stones."); sys.exit(1)
     save('stone.json', {'down': True, 'at': time.time()}); tv('say', '*the top stone falls off*')

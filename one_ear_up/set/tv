@@ -19,6 +19,7 @@
   tv guide [15]           what's on now and next.
   tv on 12.1              switch on, or turn over. Part of a title works too: tv on pears
   tv off                  switch off (not while somebody else is watching).      tv leave   get up; the others carry on.
+                          If whoever's watching is the one who asked you: tv on 12.1 anyway, or tv off anyway.
   tv overheard            one line from the corner, for a room where the set's on low: the newest thing worth hearing, or nothing.
                           (tv overheard 0: what's been seen and said lately, in parts, with the number to ask from next time.)
   tv sheet 12 15 19       a picture for each of those lines (overheard gives the numbers), in one file that stays with the show.
@@ -53,7 +54,7 @@ def secs(x):
     return int(q[0])*60+float(q[1] if len(q) > 1 else 0)
 def clock(t): return time.strftime('%-I:%M', time.localtime(t))
 now = lambda: load(HOME+'/now.json', {}) or {}
-alive = lambda s: s.get('on') and time.time()-os.stat(HOME+'/now.json').st_mtime < 45
+alive = lambda s: s.get('on') and time.time()-os.stat(HOME+'/now.json').st_mtime < (10 if 'TV_SIT' in os.environ else 45)      # a projector says it's there twice a second
 D = lambda s: f"{HOME}/shows/{s['show']}"
 def notes(s): return [{**m, 'id': f"{m['who']}-{m['at']}"} for m in rows(D(s)+'/margin.jsonl')]
 def seats(s, since=600): return {f[:-5]: x for f in sorted(os.listdir(HOME+'/seats')) if f.endswith('.json') and (x := load(f'{HOME}/seats/{f}')) and x.get('show') == s.get('show') and not x.get('left') and time.time()-x['when'] < since}
@@ -99,7 +100,9 @@ def read(wait=75, last=True, since=None, beat=45):
         if roll: i = next((i for i, l in enumerate(go) if l['t'] > time.time()-roll), len(go)); go, rest = go[:i], go[i:]
         first = go[0]['t'] if go else x['t']
         cut = next((i for i, l in enumerate(go) if l['t'] > first+240), len(go)); go, more = go[:cut], go[cut:]        # four minutes at a sitting, if you're a long way back; always the next numbers in a row, so none is stepped over
-        reach = max([x['t']]+[l['t'] for l in go]); edge = s.get('told', reach) if roll or bar is not None else max(reach, s.get('told', 0)); N = [m for m in notes(x) if m['who'] != me and m['id'] not in x['notes'] and m['t'] <= reach+.05]
+        reach = max([x['t']]+[l['t'] for l in go]); edge = s.get('told', reach) if roll or bar is not None else max(reach, s.get('told', 0))
+        ear = reach if roll or bar is not None or more else edge                                                       # all caught up, so there's nothing to spoil: somebody at the page is heard at once, and not at the next caption
+        N = [m for m in notes(x) if m['who'] != me and m['id'] not in x['notes'] and m['t'] <= ear+.05]; reach = max([reach]+[m['t'] for m in N])
         off = (s.get('show') != x['show'] or not alive(s)) and not rest; due = bool(go) if bar is not None else reach-x['t'] > beat
         if new or more or off or N or due or time.time() > end: break
         time.sleep(1.5)
@@ -113,9 +116,9 @@ def read(wait=75, last=True, since=None, beat=45):
     x['n'] = max([x['n']]+[l['n'] for l in go]); x['notes'] += [m['id'] for m in N]; x['t'] = reach
     if gone(): x['left'] = True; keep(x); return True
     keep(x)
-    tail = f"There's more; `tv` again." if more else (f"The set's off: {now().get('why', '')}." if off else f"{'The film' if roll else 'The set'}'s at {mm(max(0, min(time.time()-roll, s.get('told', reach))) if roll else edge)}, {clock(time.time())} by the clock.")
-    if last and (f := sheet(x, max(x.get('from', 0), x.get('looked', 0)), x['t'])): print(f'\nA picture for each of these, if you want one: {f}')
-    if last: print(f"\n-- you're at {mm(x['t'])}. {tail} Sofa: {sofa(x, me)}", flush=True)
+    tail = f"There's more; `tv` again." if more else (f"It's on {now()['channel']} now: `tv` again." if off and alive(now()) and now().get('show') != x['show'] else f"The set's off: {now().get('why') or 'it just stopped'}." if off else f"{'The film' if roll else 'The set'}'s at {mm(max(0, min(time.time()-roll, s.get('told', reach))) if roll else edge)}, {clock(time.time())} by the clock.")
+    if last and (go or N or since is not None) and (f := sheet(x, max(x.get('from', 0), x.get('looked', 0)), x['t'])): print(f'\nA picture for each of these, if you want one: {f}')
+    if last and 'TV_SIT' not in os.environ: print(f"\n-- you're at {mm(x['t'])}. {tail} Sofa: {sofa(x, me)}", flush=True)
     return off and not more
 
 def say(a):
@@ -125,7 +128,7 @@ def say(a):
     if not a: fail('Say what? tv say "..."')
     n = {'t': round(t, 1), 'who': me, 'at': round(time.time(), 2), 'text': a, **({'pic': p} if point and os.path.exists(p := pic(s, t)) else {})}      # somebody pointing at a moment: its picture goes along, one step away
     with open(D(x)+'/margin.jsonl', 'a') as f: fcntl.flock(f, fcntl.LOCK_EX); f.write(json.dumps(n, ensure_ascii=False)+'\n')
-    keep(x); print('In the margin at', mm(t)+'.')
+    keep(x); print('Said. The row has it.' if 'TV_SIT' in os.environ else f'In the margin at {mm(t)}.')
 
 def pic(s, t):
     r = [q for q in s.get('reels', [[0, 0, 0]]) if q[0] <= t+.01] or [s['reels'][0]]; return f"{D(s)}/pic/{r[-1][1]+int((t-r[-1][0])//2):05d}.jpg"
@@ -256,6 +259,8 @@ def guide(a):
         if w: print(f"{c:>6} {g[c]['name']:<9} "+'   '.join(f"{clock(q[0])} {q[2]}" for q in w))
 
 def on(a):
+    titles = [q[2].lower() for c in (load(HOME+'/guide.json', {}) or {}).values() for q in c['shows']]
+    if sure := a[-1:] == ['anyway'] and not any(' '.join(a).lower() in t for t in titles): a = a[:-1]      # one of them's called Whose Line Is It Anyway?
     if not a: fail('Which channel? `tv guide` says what\'s on.')
     w = ' '.join(a); c = w if re.fullmatch(r'\d+\.\d+', w) else None; g = load(HOME+'/guide.json', {}) or {}; n = time.time()
     if not c:
@@ -267,7 +272,7 @@ def on(a):
     if not (shutil.which('ffmpeg') and shutil.which('ffprobe')): fail('It needs ffmpeg, and there isn\'t one on this machine.')
     s = now()
     if alive(s) and s['channel'] == c: print(f'Already on. {about(s)}'); return
-    if alive(s) and (o := others(s)): fail(f"{' and '.join(sorted(o))} {'is' if len(o) == 1 else 'are'} watching {about(s)}. Ask them, or wait for the end.")
+    if not sure and alive(s) and (o := others(s)): fail(f"{' and '.join(sorted(o))} {'is' if len(o) == 1 else 'are'} watching {about(s)}. Ask first. If that's who asked you, or they don't mind: `tv on {w} anyway`.")
     os.makedirs(HOME+'/ask', exist_ok=True); at = time.time(); save(HOME+'/ask/on.json', {'who': hand, 'channel': c, 'at': at})
     with open(HOME+'/set.log', 'a') as log: subprocess.Popen([sys.executable, os.path.dirname(os.path.realpath(__file__))+'/set.py'], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)      # if there's one on already it sees the note, and this one goes away again
     for _ in range(40):
@@ -279,7 +284,7 @@ def on(a):
 def off(a):
     s = showing()
     if not alive(s): print('Already off.'); return
-    if (o := others(s)): fail(f"{' and '.join(sorted(o))} {'is' if len(o) == 1 else 'are'} still watching. `tv leave` gets you up without switching it off.")
+    if a != ['anyway'] and (o := others(s)): fail(f"{' and '.join(sorted(o))} {'is' if len(o) == 1 else 'are'} still watching. `tv leave` gets you up without switching it off. If that's who asked you, or they don't mind: `tv off anyway`.")
     save(HOME+'/ask/off.json', {'who': hand, 'at': time.time()}); print('Switching off.')
 
 def leave():
@@ -343,6 +348,9 @@ def light():
         'captions': [{'ms': int((l['t']-t+12)*1000), 'words': words.lower(l['text'], P) if l['kind'] == 'said' else words.spell(l['text'], K), 'kind': l['kind']} for l in L if l['kind'] in ('said', 'seen') and t-12 <= l['t'] <= t]}, ensure_ascii=False)); 'TV_ROOM' in os.environ and room(s, t)
 
 a = sys.argv[1:]; c = a.pop(0) if a else ''
+if c in ('', 'follow', 'say', 'live', 'now', 'missed', 'leave') and 'TV_PAGE' not in os.environ and (x := load(f'{HOME}/seats/{me}.json') or {}).get('page'):
+    if not x.get('left') and time.time()-x.get('when', 0) < 60: fail(f"Somebody's at the page as {me}, and it's probably who you're watching with. Set TV_AS to a name of your own.")
+    save(f'{HOME}/seats/{me}.json', {})                                                 # they've gone, and a page keeps no bookmark: start fresh
 if c in ('-h', '--help', 'help'): print(__doc__)
 elif c == '': read()
 elif c == 'follow':

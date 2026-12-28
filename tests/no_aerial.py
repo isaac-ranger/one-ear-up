@@ -21,6 +21,8 @@ import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
+import urllib.error
+import urllib.request
 import wave
 
 from PIL import Image
@@ -181,7 +183,9 @@ def wait_for(read, description, seconds=35):
 
 def trial(home, box):
     settings = home / "settings.json"
-    settings.write_text('{"box":"box.invalid"}', encoding="utf-8")
+    with http.server.HTTPServer(("127.0.0.1", 0), None) as spare:
+        port = spare.server_port
+    settings.write_text(json.dumps({"box": "box.invalid", "page": port}), encoding="utf-8")
     env = {
         "HOME": str(home), "TV_HOME": str(home), "TV_SETTINGS": str(settings),
         "http_proxy": f"http://127.0.0.1:{box.server_port}",
@@ -206,6 +210,20 @@ def trial(home, box):
             image.load()
             check(image.width > 0 and image.height > 0, "Empty picture")
 
+    here = f"http://127.0.0.1:{port}"
+    local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def page(path, origin=here, **body):
+        ask = urllib.request.Request(f"{here}/{path}", json.dumps(body).encode() if body else None,
+                                     {"Content-Type": "application/json", "Origin": origin})
+        try:
+            with local.open(ask, timeout=20) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    screen = subprocess.Popen([sys.executable, "-c", "from one_ear_up import page; page()"],
+                              cwd=home, env=env, stdout=subprocess.DEVNULL)
     try:
         subprocess.run([sys.executable, "-c", "from one_ear_up import guide; guide()"],
                        cwd=home, env=env, timeout=20, check=True)
@@ -231,11 +249,24 @@ def trial(home, box):
         light = json.loads(call("light"))
         check(light.get("station") == "12.1" and light.get("light"), "No light from the set")
         print("Captions, two viewers, shared margin, pictures, audio and light passed.", flush=True)
+        check([s[0] for s in page("now")["seats"]] == ["alex", "joan"], "Looking at the page took a seat")
+        check(page("say", origin="http://elsewhere.invalid", who="pat", text="No.") == 403, "Another site got in")
+        check("wrong" in page("now", who="Joan"), "The page took somebody's place")
+        check("pat" in [s[0] for s in page("now", who="Pat")["seats"]], "No seat at the page")
+        check("wrong" not in page("say", who="Pat", text="Is that a pear?"), "Couldn't speak from the page")
+        check("Is that a pear?" in call(viewer="alex"), "Nobody heard the page")
+        check("TV_AS" in call(viewer="pat", refuse=True), "A viewer sat down on somebody at the page")
+        check("anyway" in call("off", refuse=True), "Pat's own agent wasn't told how")
+        page("leave", who="Pat")
+        check("pat" not in [s[0] for s in page("now")["seats"]], "The page didn't get up")
+        print("Somebody at the page sat down, was heard, and got up.", flush=True)
         call("leave", viewer="alex")
         call("off")
         wait_for(lambda: current().get("on") is False, "Recorder did not switch off")
         check(box.tunes == 1, "Expected just one stream")
     finally:
+        screen.terminate()
+        screen.wait(timeout=5)
         # Also let the recorder finish if a check fails in mid-show.
         if (home / "ask").is_dir():
             stop = home / "ask/off.json"

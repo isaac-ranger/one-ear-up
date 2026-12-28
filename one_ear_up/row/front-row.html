@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Front row · One Ear Up</title>
+<style>
+:root{color-scheme:dark;--paper:#f4efe4;--dim:#b9b2a3;--gold:#f2d99b;--line:#333841;--well:#161a21}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#0b0d12;color:var(--paper);font:17px/1.45 system-ui,'DejaVu Sans',sans-serif}
+main{max-width:1540px;margin:auto;width:92%;padding-bottom:40px}
+header,.strip,#people,.compose,.brand,#sequence,.steps{display:flex;align-items:center;gap:10px}
+header,.strip{justify-content:space-between}
+header{padding:24px 0 19px;border-bottom:1px solid var(--line);margin-bottom:clamp(24px,5vh,66px)}
+.brand{font:600 19px Georgia,serif;white-space:nowrap}
+.brand svg{width:36px;height:37px;color:var(--gold)}
+.small,legend,.screen-name{font:600 12px/1.4 system-ui,sans-serif;letter-spacing:.15em;text-transform:uppercase}
+.screen-name{margin-left:7px;padding-left:17px;border-left:1px solid #595956;color:var(--dim)}
+#sequence{font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums}
+.steps{gap:5px}.steps i{width:22px;height:3px;background:#393d45;border-radius:1px}.steps i.lit{background:var(--gold)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(320px,27vw,400px);gap:clamp(25px,4vw,70px);align-items:start}
+.film,aside{min-width:0}
+#screen{aspect-ratio:1600/930;overflow:hidden;border-radius:8px;background:radial-gradient(ellipse at 50% 90%,#32343c,#050608);position:relative;box-shadow:0 14px 50px #0007}
+#screen img{width:100%;display:block}
+#screen img.poster{height:100%;object-fit:cover}
+#standby{position:absolute;inset:0;display:grid;place-content:center;color:var(--dim);text-align:center;font-family:Georgia,serif}
+#standby svg{display:block;width:88px;height:88px;margin:auto}
+#title{margin:.15em 0 .58em;font:normal clamp(34px,3.5vw,58px)/1.08 Georgia,serif;letter-spacing:-.035em;overflow-wrap:anywhere}
+#captions{font:clamp(19px,1.55vw,25px)/1.4 Georgia,serif;text-wrap:pretty;margin:22px 0 0;overflow-wrap:anywhere}
+#captions p{margin:3px 0}
+#captions b{color:var(--gold);font:600 .8em/1.4 system-ui,sans-serif;margin-right:8px}
+#people{gap:8px 18px;flex-wrap:wrap;margin-top:18px;font-size:15px}
+#people span{display:flex;align-items:center;gap:5px;overflow-wrap:anywhere}
+#people svg{width:26px;height:26px}
+.small,legend{color:var(--gold)}
+input,button{border-radius:10px;padding:11px 14px;font:inherit;min-width:0}
+input{background:#1a1e27;color:var(--paper);border:1px solid #414651;width:100%}
+input::placeholder{color:#ada99f}
+button{background:var(--gold);font:600 16px/1.5 system-ui,sans-serif;color:#14110a;border:none;cursor:pointer;padding:12px 18px}
+button:hover{background:#ffe8b6}
+button:disabled{cursor:default;opacity:.58}
+:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+fieldset{border:0;margin:22px 0;padding:0;min-width:0}
+legend{margin:0 0 10px;padding:0;color:var(--dim);font-size:11px}
+#choices{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+label{display:grid;position:relative}
+label input{position:absolute;width:1px;height:1px;opacity:0;padding:0}
+label span{background:var(--well);color:#cfced0;border:1px solid var(--line);border-radius:10px;text-align:center;font-size:14px;padding:12px 0 8px;cursor:pointer}
+label span svg{width:100%;height:clamp(38px,5.5vh,60px);display:block;margin-bottom:4px}
+label:hover span{border-color:#82838b}
+label :checked+span{border-color:var(--gold);background:#2c2821;color:var(--gold)}
+label :focus-visible+span{outline:2px solid var(--gold);outline-offset:2px}
+#join button{width:100%}
+#info,#help,#hint{font-size:15px;color:var(--dim);margin:12px 0 0}
+#info.warn{color:#ffb196}
+#leave{background:transparent;padding:6px;color:var(--dim);text-decoration:underline;text-underline-offset:4px;font:15px system-ui,sans-serif}
+#leave:hover{color:white}
+#notes{max-height:34vh;overflow:auto;scrollbar-width:thin;overflow-wrap:anywhere}
+#notes:not(:empty){padding:8px 6px 8px 0;border-top:1px solid var(--line);margin:8px 0}
+#notes p{margin:9px 0}#notes b{margin-right:8px;font-size:.93em}
+.compose{align-items:stretch;margin-top:12px;gap:8px}
+.compose button{white-space:nowrap}
+#notice{min-height:1.5em}
+#alone{margin-top:18px}#alone p{margin:0 0 12px}
+#watch{margin-top:22px}
+@media(max-width:900px){
+ main{width:min(92%,710px)}
+ header{margin-bottom:20px;padding:15px 0 12px}
+ .layout{display:flex;flex-direction:column;gap:18px}
+ .film,aside{width:100%}#title{font-size:30px;margin-bottom:16px}
+ #captions{margin-top:12px}#people{margin-top:12px}
+ #choices{grid-template-columns:repeat(6,1fr);gap:5px}
+ label span{font-size:12px;padding:9px 1px 6px}label span svg{height:37px}
+ fieldset{margin:14px 0}
+ #watch{margin-top:10px}
+ #notes{max-height:25vh}
+ .strip{margin-bottom:6px}
+}
+@media(max-width:570px){
+ .screen-name,.steps{display:none}
+ .brand{font-size:17px;gap:5px}#sequence{font-size:13px}
+ #captions{font-size:18px}
+ #choices{grid-template-columns:repeat(3,1fr)}
+ label span svg{width:42px;height:34px;margin:0 auto 2px}
+ label span{font-size:13px}
+ button{padding:10px 14px}
+ #info{font-size:14px}
+}
+</style>
+<main>
+<header><div class="brand"><span id="logo"></span>One Ear Up<span class="screen-name">Front row</span></div>
+<div id="sequence"><span id="progress">Connecting…</span><span class="steps" aria-hidden="true"></span></div></header>
+<div class="layout">
+<section class="film">
+ <div id="screen"><div id="standby">The lights are going down.</div><img id="picture" alt="" hidden></div>
+ <div id="captions" aria-live="polite"></div>
+ <div id="people" aria-label="In the front row"></div>
+</section>
+<aside>
+ <div class="small" id="kicker">Now showing</div>
+ <h1 id="title">The front row</h1>
+ <form id="join" autocomplete="off">
+  <input id="who" aria-label="Your name" placeholder="Your name" maxlength="24" required>
+  <fieldset><legend>Choose your shape</legend><div id="choices"></div></fieldset>
+  <button id="sit" disabled>Sit down</button>
+ </form>
+ <div id="notice"><p id="info" role="status">Put your name in to sit down. Until then you're only looking.</p></div>
+ <div id="alone" hidden><p></p><button type="button">Start without them</button></div>
+ <section id="watch" hidden>
+  <div class="strip"><span class="small">In the row</span><button id="leave" hidden>Get up</button></div>
+  <div id="notes" role="log" aria-label="Remarks"></div>
+  <form id="talk" class="compose" autocomplete="off" hidden>
+   <input id="say" aria-label="Say something" placeholder="Say something" maxlength="600" required>
+   <button>Say it</button>
+  </form>
+ </section>
+</aside>
+</div>
+</main>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const el = (tag, text) => {const node = document.createElement(tag); node.textContent = text; return node};
+const who = $('#who'), speech = $('#say'), info = $('#info'), picture = $('#picture');
+const welcome = "Put your name in to sit down. Until then you're only looking.";
+const nice = name => name.replace(/(^| )\S/gu, v => v.toUpperCase());
+const ticket = Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
+let shapes, run, seat, frame, page = 0, pending, queued, done = false, missed = 0;
+function message(text, warn=false) {info.textContent=text; info.classList.toggle('warn',warn)}
+function shape(k){
+ const ns='http://www.w3.org/2000/svg', icon=document.createElementNS(ns,'svg');
+ icon.setAttribute('viewBox','-172 -285 344 395'); icon.setAttribute('aria-hidden','true');
+ for(const points of shapes[k].paths){
+  const poly=document.createElementNS(ns,'polygon');
+  poly.setAttribute('fill','currentColor'); poly.setAttribute('points',points); icon.append(poly);
+ }
+ return icon
+}
+function picker(){
+ $('#logo').append(shape('hare'));
+ for(const k of Object.keys(shapes)){
+  const box=el('label',''), radio=el('input',''), tile=el('span',nice(k));
+  radio.type='radio'; radio.name='shape'; radio.value=k; radio.checked=k==='hare';
+  tile.prepend(shape(k)); box.title=shapes[k].label; box.append(radio,tile); $('#choices').append(box);
+ }
+}
+function layout(){
+ $('#join').hidden=!!seat||done;
+ $('#watch').hidden=!seat&&!$('#notes').children.length;
+ $('#talk').hidden=$('#leave').hidden=!seat||done;
+ speech.disabled=$('#talk button').disabled=!page;
+ $('#sit').disabled=!run||done;
+}
+function closeShow(text){
+ done=true; layout(); $('#progress').textContent='Lights up'; $('#kicker').textContent='Just shown';
+ message(text)
+}
+function render(d){
+ if(run&&run!==d.run){closeShow('There’s a new sitting. Reload to join it.'); return}
+ run=d.run;
+ $('#title').textContent=d.title; document.title=d.title+' · One Ear Up';
+ $('#alone').hidden=!d.alone||!!d.scene||done; $('#alone button').hidden=!seat;
+ if(d.alone)$('#alone p').textContent=seat?'Waiting for one more of you. It starts by itself in '+Math.floor(d.alone/60)+':'+String(d.alone%60).padStart(2,'0')+'.':'Somebody’s in the row already, waiting for you.';
+ $('#progress').textContent=d.scene?'Scene '+d.scene+' of '+d.of:seat&&!d.alone?'Starting shortly':'Waiting for company';
+ if(d.n!==frame){
+  frame=d.n;
+  if(d.scene||d.preview){
+   const tag=frame;
+   const im=new Image();
+   im.onload=()=>{
+    if(tag!==frame)return;
+    picture.classList.toggle('poster',!d.scene); picture.src=im.src; picture.hidden=false;
+    picture.alt=d.seen||d.title; $('#standby').hidden=true;
+   };
+   im.onerror=()=>{if(tag===frame)frame=undefined};
+   im.src='/view.jpg?'+encodeURIComponent(frame)
+  }
+  const steps=$('.steps'); steps.replaceChildren();
+  if(d.of<=10)for(let n=1;n<=d.of;n++){const dot=el('i','');if(n<=d.scene)dot.className='lit';steps.append(dot)}
+  const cap=$('#captions');
+  if(d.scene!==page){
+   page=d.scene; cap.replaceChildren();
+   for(const text of d.lines||[]){
+    const p=el('p',''), m=text.match(/^([^:]{1,26}):\s+(.*)$/s);
+    if(m)p.append(el('b',m[1]),m[2]);else p.textContent=text;
+    cap.append(p)
+   }
+   if(!cap.children.length&&d.seen)cap.append(el('p',d.seen))
+  }
+  const people=$('#people'), inks=new Map();people.replaceChildren();
+  for(const [name,k,ink] of d.seats||[]){
+   const span=el('span',nice(name)); span.title=nice(k); span.style.color='rgb('+ink.join(',')+')';
+   span.prepend(shape(k));people.append(span);inks.set(name,span.style.color)
+  }
+  const notes=$('#notes');notes.replaceChildren();
+  for(const [name,text] of d.remarks||[]){
+   const line=el('p',text), speaker=el('b',nice(name)); speaker.style.color=inks.get(name)||'#ddd';
+   line.prepend(speaker);notes.append(line)
+  }
+  layout();notes.scrollTop=notes.scrollHeight;
+ }
+ if(d.ended)closeShow('The end. The lights are up.');
+}
+async function ask(path,data){
+ const resp=await fetch('/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});
+ if(!resp.ok)throw new Error('No answer');
+ return resp.json()
+}
+async function request(path,body){
+ if(done)return;
+ // A click or Enter can land in the middle of the periodic check.
+ if(pending){
+  if(pending==='now'&&path!=='now'&&!queued)queued=[path,body];
+  return
+ }
+ pending=path;
+ try{
+  const d=await ask(path,body);
+  if(missed)message(seat?'You’re in the row as '+seat.who+'.':welcome);
+  missed=0;
+  if(d.wrong){
+   if(path==='now')seat=null;
+   message(d.wrong,true);
+  }else if(path==='sit'){
+   seat={...body,who:d.name};message('You’re in the row as '+seat.who+'.')
+  }else if(path==='leave'){seat=null;speech.value='';message(welcome)}
+  else if(path==='say'){if(speech.value===body.text)speech.value='';message('You’re in the row as '+seat.who+'.')}
+  render(d);layout();
+  if(!d.wrong&&!done&&seat&&page&&['sit','say'].includes(path))speech.focus()
+ }catch(e){
+  if(++missed>3)closeShow('The projector has stopped. Reload if it starts again.');
+  else message('Waiting for the projector…',true)
+ }finally{
+  pending=null;
+  if(queued){const q=queued;queued=null;request(...q)}
+ }
+}
+$('#join').onsubmit=e=>{e.preventDefault();request('sit',{run,ticket,who:who.value.trim(),shape:$('#choices :checked').value})};
+$('#talk').onsubmit=e=>{e.preventDefault();if(seat&&speech.value.trim())request('say',{...seat,scene:page,text:speech.value})};
+$('#leave').onclick=()=>request('leave',seat);
+$('#alone button').onclick=()=>request('start',seat);
+addEventListener('pagehide',()=>{
+ if(seat&&!done)navigator.sendBeacon('/leave',new Blob([JSON.stringify(seat)],{type:'application/json'}))
+});
+async function start(){
+ try{shapes=await ask('shapes');picker()}
+ catch(e){message('Could not load the seats. Reload to try again.',true);return}
+ await request('now'); setInterval(()=>{if(!pending&&!done)request('now',seat)},850)
+}
+start();
+</script>
+</html>
