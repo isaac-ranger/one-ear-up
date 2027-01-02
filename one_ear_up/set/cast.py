@@ -6,6 +6,7 @@ What a few films taught it, "Jeremiah Johnson" most of all:
 - Two pictures of each, once we have them: with the hat and without it.
 - Every name keeps the caption that gave it, when, and the still we took the face from, so anybody can look again. One event a line in cast.jsonl, struck ones too."""
 import json, os, re, time
+import numpy as np
 from PIL import Image
 import eyes, files, words
 OWN = re.compile(r"\bI(?:['’]M| AM) [A-Z]|\bNAME(?:['’]S| IS)?\b|\bCALL(?:ED)? (?:ME|YOU|HIM|HER)\b|\bCALLED\b|\bNAMED\b|^[A-Z][A-Z. ]{2,24}:", re.I); TITLE = re.compile(r'\b(?:MR|MRS|MISS|DR|CAPTAIN|CHIEF|SISTER|AUNT|UNCLE)\b\.? [A-Z]', re.I)
@@ -34,17 +35,20 @@ def hailed(name, x):
 
 def brief(p):
     """How they look, in a few words: a long one is heavier than the line it's in front of."""
-    x = p.get('label') or p['photos'][0]['looks']; q = x.split(', '); n = next((i for i in range(len(q), 0, -1) if len(' '.join(q[:i]).split()) <= 7), 1); return re.sub(r'^(?:the|an?) ', '', ', '.join(q[:n]), flags=re.I)
+    x = str(p.get('label') or p['photos'][0]['looks']); q = x.split(', '); n = next((i for i in range(len(q), 0, -1) if len(' '.join(q[:i]).split()) <= 7), 1); return re.sub(r'^(?:the|an?) ', '', ', '.join(q[:n]), flags=re.I)
 
 class Cast:
-    def __init__(s, folder, title): s.dir, s.title, s.people, s.late = folder, title, [], 0.0; os.makedirs(folder+'/cast', exist_ok=True)
+    def __init__(s, folder, title): s.dir, s.title, s.people, s.late, s.spot = folder, title, [], 0.0, {}; os.makedirs(folder+'/cast', exist_ok=True)
     def save(s): files.save(s.dir+'/cast.json', {'title': s.title, 'people': s.people})
     def recall(s, folder, ago=0):
         """The same film, switched off and on again: we haven't forgotten everybody. Times are put on this show's clock, so what came before is less than nothing."""
         s.people = json.load(open(folder+'/cast.json'))['people']
         for y in (y for p in s.people for y in p['names'].values()): y['heard'] = [round(h-ago, 1) for h in y['heard']]; y['said'] = [[round(h-ago, 1), c] for h, c in y['said']]
-        for p in s.people: p['hearsay'] = {n: [round(h-ago, 1) for h in H] for n, H in p.get('hearsay', {}).items()}      # hearsay keeps the same clock
+        for p in s.people: p['hearsay'] = {n: [round(h-ago, 1) for h in H] for n, H in p.get('hearsay', {}).items()}; p.update({'last': round(p['last']-ago, 1)} if 'last' in p else {})      # hearsay keeps the same clock, and so does when they were last seen
         s.save()
+    def met(s, t, ago=900):
+        """Who's been in it lately, in the words we first had for them, for the eyes to know before they look. Without it every cut's a stranger."""
+        return [brief(p) for p in sorted((p for p in s.people if p['photos'] and t-p.get('last', -1e9) < ago), key=lambda p: -p['last'])[:6]]
     @staticmethod
     def called(p):
         """The name we'd use out loud, or None while it's only a maybe."""
@@ -166,8 +170,8 @@ class Cast:
         for k, (t, who, x) in enumerate(s.script):
             for w in {m.lower() for m in re.findall(r"(?:^|[,.!?-] *|\b(?:oh|hey|hi|hello|well|no|yes|and|thanks|thank you),? )([A-Za-z][a-z'’]{2,})(?=[,.!?]|$)", x, re.I)}: H.setdefault(w, []).append(k)
         H = {w: K for w, K in H.items() if len(K) > 1 and w not in NOBODY and w not in PLAIN}; s.names = getattr(s, 'names', {}); ask = [w for w in H if w not in s.names]
-        if ask:
-            q = 'These words were called out in the talk on a television programme. Which of them are the names of people? Answer with a JSON list of only those that are names: '+json.dumps(ask); m = re.search(r'\[.*?\]', eyes.ask([{'type': 'text', 'text': q}], 120), re.S)
+        if ask:                                                                                                      # never one word by itself: alone, a small model says yes to anything, cheese included
+            q = 'These words were called out in the talk on a television programme. Which of them are the names of people? Answer with a JSON list of only those that are names: '+json.dumps(['margaret', 'sandwich', 'whoa', *ask, 'henry', 'weather', 'goodness']); m = re.search(r'\[.*?\]', eyes.ask([{'type': 'text', 'text': q}], 120), re.S)
             try: yes = {str(w).lower() for w in json.loads(m[0])} if m else set()
             except ValueError: yes = set()
             s.names.update({w: w in yes for w in ask})
@@ -220,6 +224,8 @@ class Cast:
             n = K[int(k)-1][1]; i = re.search(r'(?<!\w)'+re.escape(w)+r'(?!\w)', line)
             if n in used or not i: continue
             q = K[int(k)-1][0]
-            if time.time()-q.get('seen', 0) > 90 and not s.really(q, n, w, stills): continue                                # back after a while? Look twice. (A Crow warrior on a white horse was Del Gue for a moment)
+            place = np.asarray(Image.open(stills[-1]).convert('RGB').resize((32, 18), Image.BOX)).astype(np.float32)
+            if (time.time()-q.get('seen', 0) > 90 or eyes.far(place, s.spot.get(q['id'])) > 20) and not s.really(q, n, w, stills): continue      # back after a while, or somewhere else? Look twice. (A Crow warrior on a white horse was Del Gue for a moment. And a presenter was on trust for ninety seconds, so he was on the violin too)
+            s.spot[q['id']] = place
             line = line[:i.start()]+n+("'s" if w.lower() in ('his', 'her') else '')+line[i.end():]; used.append(n); K[int(k)-1][0]['seen'] = time.time()
         return line, used

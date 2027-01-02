@@ -89,12 +89,22 @@ def broadcast():
         parts.extend([video[start:mark.start()], cc])
         start = mark.start()
     parts.append(video[start:])
-    return ffmpeg(
+    # Twenty-one seconds in, a picture that claims to have no size. One like it
+    # ended the caption reader for good, and it said it had finished.
+    picture = b"".join(parts)
+    heads = [m.end() for m in re.finditer(b"\x00\x00\x01\xb3", picture)]
+    hurt = heads[len(heads) * 21 // 45]
+    picture = picture[:hurt] + bytes(3) + picture[hurt + 3:]
+    stream = ffmpeg(
         "-f", "mpegvideo", "-fflags", "+genpts", "-r", "30", "-i", "pipe:0",
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=45",
         "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "ac3",
-        "-muxrate", "2400000", "-f", "mpegts", "pipe:1", data=b"".join(parts),
+        "-muxrate", "2400000", "-f", "mpegts", "pipe:1", data=picture,
     )
+    # Thirteen seconds in, a second and a half with no signal at all. ffmpeg 9
+    # stopped there for good, and the set couldn't be switched off.
+    half = len(stream) // 188 // 90 * 188
+    return stream[:half * 26] + stream[half * 29:]
 
 
 def listings():
@@ -260,6 +270,13 @@ def trial(home, box):
         page("leave", who="Pat")
         check("pat" not in [s[0] for s in page("now")["seats"]], "The page didn't get up")
         print("Somebody at the page sat down, was heard, and got up.", flush=True)
+        wait_for(lambda: "LAST STOP" in (show / "lines.jsonl").read_text().upper(),
+                 "The captions never came back after a damaged picture")
+        said = [json.loads(x) for x in (show / "lines.jsonl").read_text().splitlines()]
+        at = {x["text"].upper(): x["t"] for x in said if x["kind"] == "said"}
+        gap = next(t for x, t in at.items() if "LAST STOP" in x) - next(t for x, t in at.items() if "BUS IS GREEN" in x)
+        check(abs(gap - 30) < 1, f"The captions came back {gap - 30:+.1f} seconds out of step")
+        print("A damaged picture, and the captions came back in time.", flush=True)
         call("leave", viewer="alex")
         call("off")
         wait_for(lambda: current().get("on") is False, "Recorder did not switch off")

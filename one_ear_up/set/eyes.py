@@ -7,7 +7,7 @@ import files
 from settings import EYES
 URL, MODEL = (EYES or {}).get('url', '').rstrip('/'), (EYES or {}).get('model', '')
 ASK = ("You describe television for somebody who can't see it. The programme is %s. %sThese %d pictures are about %d seconds apart, in order. In one sentence of at most 28 words, present tense, "
-       "say what happens: who it is by how they look, exactly what they do, and any object it turns on. Say only what the pictures show, not what the words suggest. If the place changes, tell the later one. "
+       "say what happens: who it is by how they look, exactly what they do, and any object it turns on. Say \"man\" or \"woman\" by the face and build, never by long hair, a hat or clothes; somebody from behind or far off, whose face you can't see, is a \"person\". Say only what the pictures show, not what the words suggest. If the place changes, tell the later one. "
        "Never mention pictures, stills, scenes, cameras or cuts. Ignore the station's logo and any small promotion in a corner. If the whole screen is a commercial, say: Advert, and what for.")
 def bare(path):
     """The still without the black bars round it."""
@@ -27,13 +27,14 @@ def ask(content, most=110):
     q = {'model': MODEL, 'messages': [{'role': 'user', 'content': content}], 'temperature': 0, 'max_tokens': most, 'reasoning_effort': 'minimal'}
     r = urllib.request.Request(URL+'/v1/chat/completions', data=json.dumps(q).encode(), headers={'content-type': 'application/json'})
     return json.load(files.ask(r, 45))['choices'][0]['message'].get('content') or ''
-def see(paths, apart=2, title=None, said='', before=''):
+def see(paths, apart=2, title=None, said='', before='', met=()):
     more = (f'Just said: "{said[-300:]}" ' if said else '')+(f'Your last line was: "{before}" Go on from it: say "he" or "she" for somebody already met, and don\'t repeat what hasn\'t changed. If this is something else altogether, a commercial or another place with other people, forget that line. ' if before else '')
-    t = ask([*({'type': 'image_url', 'image_url': {'url': ready(p)}} for p in paths), {'type': 'text', 'text': ASK % (f'"{title}"' if title else 'not known', more, len(paths), apart)}])
+    t = ask([*({'type': 'image_url', 'image_url': {'url': ready(p)}} for p in paths), {'type': 'text', 'text': ASK % ((f'"{title}"' if title else 'not known')+(f', and so far it has had in it {"; ".join(met)}' if met else ''), more, len(paths), apart)}])
     t = re.sub(r'\s+', ' ', t).strip().replace('{', '(').replace('}', ')')
     if re.match(r"(the user|we (need|have|are|should)|i (need|should|must|have to)|okay|let me|let's|so,? (the user|we))\b", t, re.I) or re.search(r"describe television|can't see it|programme is|\b28 words", t): return 'ADVERT: something' if re.search('commercial|advert', t, re.I) else '?'      # its thinking, come out as the answer; if it's thinking about a commercial, that's an answer
     if m := re.match(r"(?:the|these) (?:images?|stills?|pictures?|screens?|frames?) (?:shows?|are|is|depicts?) ", t, re.I):              # talking about the stills instead of what's in them
         t = t[m.end():]; t = 'ADVERT: '+t if re.search(r'\b(?:advert|commercial)', t, re.I) else "ADVERT: the station's own trailers" if title and re.search(r'\bnot (?:from )?'+re.escape(title), t, re.I) else t[:1].upper()+t[1:]
+    if re.match(r'the (?:advert(?:isement)?|commercial) (?:shows?|is|has|for)\b|the (?:screen|scene|view) (?:cuts|shifts|changes) to an? (?:\w+ ){0,2}(?:advert(?:isement)?|commercial)(?: (?:for|break)\b|[.,])', t, re.I): t = 'ADVERT: '+t                    # it says so itself, only not first
     if re.match(r'advert', t, re.I): return 'ADVERT: '+re.sub(r'^\W*(?:for\b)?\W*', '', t[6:])
     P = re.split(r'(?<=[.!?])\s+(?=[A-Z])', t); t = ' '.join(P[:1] if len(P[0].split()) > 24 else P[:2])                   # it was asked for one sentence; two short ones will do
     return t if t[-1:] in '.!?"' else t.rsplit('. ', 1)[0]+'.' if '. ' in t else t+'.' if t else ''
@@ -62,7 +63,7 @@ class Watcher:
         """pic(t) is the still at a moment. Four of them, back to the last look or sixteen seconds, whichever is nearer. Gives (when, what, whose names are in it)."""
         gap = 2*int(max(2, min((t-s.last)/3, 5))//2); T = [x for x in (t-3*gap, t-2*gap, t-gap, t) if x >= 0 and os.path.exists(pic(x))]
         s.last = t; s.then = np.mean([frames[i] for i in range(int(t*4)-2, int(t*4)+3) if i in frames], 0)
-        w = see([pic(x) for x in T], gap, title, ' '.join(x for a, x in said if t-30 < a < t+1), ' '.join(s.words[-2:]))
+        w = see([pic(x) for x in T], gap, title, ' '.join(x for a, x in said if t-30 < a < t+1), ' '.join(s.words[-2:]), cast.met(t) if cast else ())
         if w == '?': s.last = t-10; return None                                                       # look again in a moment
         s.selling = w.startswith('ADVERT')
         if not w or (not w.startswith('ADVERT') and any(same(w, x) for x in s.words[-2:])): return None

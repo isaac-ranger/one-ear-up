@@ -102,6 +102,15 @@ def voices(E, cut=lambda a, b: False):
     return V[:16]
 
 LANE = ['-data_field', 'first'] if b'data_field' in subprocess.run(['ffmpeg', '-hide_banner', '-h', 'decoder=cc_dec'], capture_output=True).stdout else []       # ffmpeg 4.4 and later
+EVEN = 'aresample=async=1'        # sound lost to a weak signal comes out as silence, or our count of it falls behind the picture (8.7 seconds in 90). One filter for all the sound: with one for each track, ffmpeg 9 locks up for good when half a second or more goes missing
+def clock(b):
+    """The station's own clock, in seconds, if it's told anywhere in this piece of the broadcast."""
+    i = b.find(b'\x47')
+    while 0 <= i and i+188 <= len(b):
+        p = b[i:i+188]
+        if p[0] != 0x47 or i+188 < len(b) and b[i+188] != 0x47: i = b.find(b'\x47', i+1); continue
+        if p[3] & 32 and p[4] >= 7 and p[5] & 16: return (p[6] << 25 | p[7] << 17 | p[8] << 9 | p[9] << 1 | p[10] >> 7)/90000
+        i += 188
 def reel(show, stop):
     """One unbroken stretch of broadcast. Comes back when it breaks off or we're told to stop."""
     r = urllib.request.urlopen(f'http://{BOX}:5004/auto/v{show.ch}', timeout=15); head = bytearray(); began = time.time()
@@ -117,10 +126,11 @@ def reel(show, stop):
     show.info.setdefault('reels', []).append([round(base, 1), first, sum(1 for _ in open(show.dir+'/light.txt'))]); snd = int(base//5)+(1 if base else 0); os.makedirs(show.dir+'/sound', exist_ok=True); show.info.setdefault('sound', []).append([round(base, 1), snd]); show.tellnow()      # where each stretch's pictures and light begin
     pr, pw = zip(*[os.pipe() for _ in range(3)])
     A = subprocess.Popen(['ffmpeg', '-nostdin', '-loglevel', 'fatal', '-probesize', '4M', '-analyzeduration', '3M', '-i', 'pipe:0',
-        '-map', f"0:{aud[0]['index']}", '-ar', str(R), '-ac', '6', '-f', 's16le', f'pipe:{pw[0]}', '-map', f"0:{vi if vi is not None else aud[0]['index']}", '-ar', str(R), '-ac', '1', '-f', 's16le', f'pipe:{pw[1]}',
+        '-filter_complex', f"[0:{aud[0]['index']}]{EVEN},asplit=3[a][b][c]" if vi is None else f"[0:{aud[0]['index']}]{EVEN},asplit=2[a][c];[0:{vi}]{EVEN}[b]",
+        '-map', '[a]', '-ar', str(R), '-ac', '6', '-f', 's16le', f'pipe:{pw[0]}', '-map', '[b]', '-ar', str(R), '-ac', '1', '-f', 's16le', f'pipe:{pw[1]}',
         '-map', '0:v:0', '-vf', 'fps=4,scale=32:18:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo', f'pipe:{pw[2]}',
         '-map', '0:v:0', '-vf', 'bwdif=mode=send_frame:deint=interlaced,fps=1/2,scale=960:-2', '-q:v', '5', '-start_number', str(first), show.dir.replace('%', '%%')+'/pic/%05d.jpg',
-        '-map', f"0:{aud[0]['index']}", '-ar', '24000', '-ac', '2', '-c:a', 'pcm_s16le', '-f', 'segment', '-segment_time', '5', '-segment_start_number', str(snd), show.dir.replace('%', '%%')+'/sound/%05d.wav'], stdin=subprocess.PIPE, pass_fds=pw, stderr=subprocess.DEVNULL)
+        '-map', '[c]', '-ar', '24000', '-ac', '2', '-c:a', 'pcm_s16le', '-f', 'segment', '-segment_time', '5', '-segment_start_number', str(snd), show.dir.replace('%', '%%')+'/sound/%05d.wav'], stdin=subprocess.PIPE, pass_fds=pw, stderr=subprocess.DEVNULL)
     reader = lambda: subprocess.Popen(['ffmpeg', '-nostdin', '-loglevel', 'fatal', *LANE, '-f', 'lavfi', '-i', 'movie=filename=pipe\\\\:0[out+subcc]', '-map', '0:1', '-f', 'ass', '-ignore_readorder', '1', '-flush_packets', '1', 'pipe:1'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     # Captions come in two lanes: the programme's own in the first, and odds and ends in the second, or another language. Left to choose, the reader keeps whichever it hears from first, so about half
     # the time it sat all evening on the empty one.
@@ -175,7 +185,9 @@ def reel(show, stop):
     def captions():
         while True:
             p, at = cc['p'], cc['base']; read_captions(p, at)
-            if cc['p'] is p: return
+            while cc['p'] is p:                                                                 # it's stopped. If we're still on the air, somebody's starting another
+                if A.poll() is not None: return
+                time.sleep(.1)
     def read_captions(p, base):
         last, torn, was = '', words.Torn(), None
         for raw in p.stdout:
@@ -237,12 +249,16 @@ def reel(show, stop):
         for p in (A, cc['p']):
             try: p.stdin.write(b)
             except (BrokenPipeError, ValueError): pass
-    feed(bytes(head)); last = time.time()
+    feed(bytes(head)); zero = clock(bytes(head))
     try:
         while not stop() and A.poll() is None and (b := r.read1(65536)):             # if the recorder's died there's nobody writing anything down: come back and start again
             feed(b)
-            if not cc['any'] and time.time()-cc['born'] > 25:
-                old = cc['p']; cc.update(p=reader(), base=max(base, show.heard), born=time.time()); old.kill()
+            dead = cc['p'].poll() is not None and time.time()-cc['born'] > 3                # one damaged picture ends it, and it says it finished. Nobody asked it again, and a concert went quiet with half an hour to go. Not more than once in three seconds, for a station with no picture
+            if dead or not cc['any'] and time.time()-cc['born'] > 25:
+                at = time.time()-began; c = clock(b)                                     # the new one counts from nought, so we have to know where nought is
+                if c is not None and zero is not None and abs((c-zero) % (2**33/90000)-at) < 10: at = (c-zero) % (2**33/90000)
+                if dead: print(f'captions: the reader stopped at {words.mm(base+at)}, and another was started', flush=True)
+                old = cc['p']; cc.update(p=reader(), base=base+at, born=time.time(), any=False); old.kill()
                 try: old.stdin.close()
                 except OSError: pass
     except OSError: pass

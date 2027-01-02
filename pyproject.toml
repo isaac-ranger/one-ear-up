@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "one-ear-up"
-version = "0.2.0"
+version = "0.2.1"
 description = "Television, for people and agents to watch together: one HDHomeRun, everybody's own place in it, and a front row for bad films."
 readme = "README.md"
 license = "MIT"
